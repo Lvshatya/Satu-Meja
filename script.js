@@ -53,6 +53,28 @@ const MAX_REVIEW_PHOTOS = 5;
 const PLACEHOLDER_IMAGE =
     "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4";
 
+// Little Notes di dashboard — berganti setiap halaman dibuka.
+// Boleh ditambah, dihapus, atau diganti kalimatnya sesukamu.
+const LITTLE_NOTES = [
+    "Every meal becomes a little memory when we share the same table.",
+    "Makanan enak itu biasa, makan bareng kamu yang bikin istimewa.",
+    "Some places we visit once, some stories we keep forever.",
+    "Tempat makan boleh ganti, tapi teman makannya tetap kamu.",
+    "Good food, good mood, and you across the table.",
+    "Setiap suapan punya cerita, setiap cerita ada kita.",
+    "Let's keep finding new places, and keep coming back to the old ones.",
+    "Lapar itu sementara, kenangannya selamanya.",
+    "The best seat in any restaurant is the one next to you.",
+    "Dari warung kecil sampai kafe estetik, semuanya jadi cerita kita.",
+    "Our love language: sharing the last bite.",
+    "Rating bintang lima bukan untuk makanannya, tapi untuk momennya.",
+    "Every new place is a little adventure with you.",
+    "Kenyang di perut, hangat di hati.",
+    "Same table, different places, same us.",
+    "Kita nggak cuma cari tempat makan, kita lagi kumpulin kenangan.",
+    "Here's to more meals, more laughs, and more us."
+];
+
 
 // =====================================================
 // 2. HELPER UMUM
@@ -796,6 +818,9 @@ async function initDashboardPage() {
         welcomeTitle.textContent = `Hai, ${identity.name}! ♡`;
     }
 
+    // Little Note berganti setiap refresh
+    renderLittleNote();
+
     // Tombol tambah restoran hanya untuk Ella
     const ownerActions = document.getElementById("owner-actions");
 
@@ -835,6 +860,39 @@ async function initDashboardPage() {
             displayRestaurants(filtered, keyword);
         });
     }
+}
+
+
+// ---------- LITTLE NOTES ----------
+// Pilih satu catatan secara acak, dan usahakan tidak sama
+// dengan catatan yang tampil sebelumnya.
+
+function renderLittleNote() {
+    const noteText = document.getElementById("little-note-text");
+
+    if (!noteText || LITTLE_NOTES.length === 0) return;
+
+    let lastIndex = -1;
+
+    try {
+        lastIndex = Number(localStorage.getItem("lastLittleNote"));
+    } catch {
+        lastIndex = -1;
+    }
+
+    let index = Math.floor(Math.random() * LITTLE_NOTES.length);
+
+    if (LITTLE_NOTES.length > 1 && index === lastIndex) {
+        index = (index + 1) % LITTLE_NOTES.length;
+    }
+
+    try {
+        localStorage.setItem("lastLittleNote", String(index));
+    } catch {
+        // Tidak apa-apa kalau browser menolak menyimpan
+    }
+
+    noteText.textContent = LITTLE_NOTES[index];
 }
 
 
