@@ -1,228 +1,229 @@
 <!DOCTYPE html>
-
 <html lang="id">
 
 <head>
     <meta charset="UTF-8">
 
-AD
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0"
->
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
 
-<title>Restaurant — Satu Meja</title>
+    <title>Restaurant — Satu Meja</title>
 
-<link
-    rel="stylesheet"
-    href="style.css"
->
-```
-
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
 </head>
 
 <body>
 
-<!-- NAVBAR -->
+    <!-- NAVBAR -->
 
-<header class="navbar">
+    <header class="navbar">
 
-    <button
-        class="back-dashboard"
-        type="button"
-        onclick="window.location.href='dashboard.html'"
-    >
-        ← Satu Meja
-    </button>
-
-    <button
-        class="logout-button"
-        type="button"
-        onclick="logout()"
-    >
-        Keluar
-    </button>
-
-</header>
-
-
-<!-- RESTAURANT DETAIL -->
-
-<main
-    id="restaurant-detail"
-    class="restaurant-detail"
->
-
-    <div class="restaurant-detail-image">
-
-        <img
-            id="detail-image"
-            src=""
-            alt="Restaurant"
+        <button
+            class="back-dashboard"
+            type="button"
+            onclick="goToDashboard()"
         >
+            ← Satu Meja
+        </button>
 
-    </div>
-
-
-    <div class="restaurant-detail-content">
-
-        <p class="small-title">
-            OUR FOOD JOURNEY
-        </p>
-
-
-        <h1 id="detail-name">
-            Nama Restoran
-        </h1>
-
-
-        <p
-            class="detail-location"
-            id="detail-location"
+        <button
+            class="logout-button"
+            type="button"
+            onclick="logout()"
         >
-            📍 Lokasi
-        </p>
+            Keluar
+        </button>
+
+    </header>
 
 
-        <div class="detail-rating">
+    <!-- RESTAURANT DETAIL -->
 
-            <span id="detail-rating">
-                ☆ Belum ada rating
-            </span>
+    <main
+        id="restaurant-detail"
+        class="restaurant-detail"
+    >
 
-            <span class="rating-label">
-                overall rating
-            </span>
+        <div class="restaurant-detail-image">
+
+            <img
+                id="detail-image"
+                src=""
+                alt="Restaurant"
+            >
 
         </div>
 
 
-        <!-- OWNER ACTIONS -->
+        <div class="restaurant-detail-content">
 
-        <div
-            id="restaurant-actions"
-            class="restaurant-actions"
-        >
+            <p class="small-title">
+                OUR FOOD JOURNEY
+            </p>
 
-            <button
-                type="button"
-                class="edit-restaurant-button"
-                onclick="editRestaurant()"
+
+            <h1 id="detail-name">
+                Memuat restoran...
+            </h1>
+
+
+            <p
+                class="detail-location"
+                id="detail-location"
             >
-                ✏️ Edit Restoran
-            </button>
+                📍 Lokasi
+            </p>
 
 
-            <button
-                type="button"
-                class="delete-restaurant-button"
-                onclick="deleteRestaurant()"
+            <div class="detail-rating">
+
+                <span id="detail-rating">
+                    ☆ Belum ada rating
+                </span>
+
+                <span class="rating-label">
+                    overall rating
+                </span>
+
+            </div>
+
+
+            <!-- OWNER ACTIONS (hanya muncul untuk Ella) -->
+
+            <div
+                id="restaurant-actions"
+                class="restaurant-actions"
             >
-                🗑️ Hapus Restoran
-            </button>
+
+                <button
+                    type="button"
+                    class="edit-restaurant-button"
+                    onclick="editRestaurant()"
+                >
+                    ✏️ Edit Restoran
+                </button>
+
+
+                <button
+                    type="button"
+                    class="delete-restaurant-button"
+                    onclick="deleteRestaurant()"
+                >
+                    🗑️ Hapus Restoran
+                </button>
+
+            </div>
+
+
+            <div class="detail-divider"></div>
+
+
+            <!-- REVIEWS -->
+
+            <section class="reviews-section">
+
+                <div class="section-heading">
+
+                    <h2>
+                        Our Reviews
+                    </h2>
+
+                    <span>
+                        cerita dari kita
+                    </span>
+
+                </div>
+
+
+                <!-- Review dari Supabase muncul di sini -->
+
+                <div id="saved-reviews"></div>
+
+
+                <!-- ADD REVIEW (hanya muncul untuk Ella & Arka) -->
+
+                <button
+                    type="button"
+                    id="add-review-button"
+                    class="add-review-button"
+                >
+                    + Tambah Review
+                </button>
+
+            </section>
 
         </div>
 
-
-        <div class="detail-divider"></div>
-
-
-        <!-- REVIEWS -->
-
-<section class="reviews-section">
-
-    <div class="section-heading">
-
-        <h2>
-            Our Reviews
-        </h2>
-
-        <span>
-            cerita dari kita
-        </span>
-
-    </div>
+    </main>
 
 
-    <!-- REVIEW ASLI -->
-
-    <div id="saved-reviews"></div>
-
-
-    <!-- ADD REVIEW -->
-
-    <button
-        type="button"
-        id="add-review-button"
-        class="add-review-button"
-    >
-        + Tambah Review
-    </button>
-
-</section>
-
-<!-- =========================
-     PHOTO LIGHTBOX
-========================== -->
-
-<div
-    id="photo-lightbox"
-    class="photo-lightbox"
-    onclick="closePhotoViewer(event)"
->
-
-    <button
-        type="button"
-        class="lightbox-close"
-        onclick="closePhotoViewer()"
-    >
-        ×
-    </button>
-
-
-    <button
-        type="button"
-        id="lightbox-prev"
-        class="lightbox-nav lightbox-prev"
-        onclick="previousPhoto(event)"
-    >
-        ‹
-    </button>
-
-
-    <img
-        id="lightbox-image"
-        class="lightbox-image"
-        src=""
-        alt="Foto review"
-    >
-
-
-    <button
-        type="button"
-        id="lightbox-next"
-        class="lightbox-nav lightbox-next"
-        onclick="nextPhoto(event)"
-    >
-        ›
-    </button>
-
+    <!-- =========================
+         PHOTO LIGHTBOX
+    ========================== -->
 
     <div
-        id="lightbox-counter"
-        class="lightbox-counter"
+        id="photo-lightbox"
+        class="photo-lightbox"
+        onclick="closePhotoViewer(event)"
     >
-        1 / 1
+
+        <button
+            type="button"
+            class="lightbox-close"
+            onclick="closePhotoViewer()"
+        >
+            ×
+        </button>
+
+
+        <button
+            type="button"
+            id="lightbox-prev"
+            class="lightbox-nav lightbox-prev"
+            onclick="previousPhoto(event)"
+        >
+            ‹
+        </button>
+
+
+        <img
+            id="lightbox-image"
+            class="lightbox-image"
+            src=""
+            alt="Foto review"
+        >
+
+
+        <button
+            type="button"
+            id="lightbox-next"
+            class="lightbox-nav lightbox-next"
+            onclick="nextPhoto(event)"
+        >
+            ›
+        </button>
+
+
+        <div
+            id="lightbox-counter"
+            class="lightbox-counter"
+        >
+            1 / 1
+        </div>
+
     </div>
 
-</div>
 
+    <!-- SUPABASE -->
 
-<!-- SUPABASE -->
-
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="supabase.js"></script>
-<script src="script.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="supabase.js"></script>
+    <script src="script.js"></script>
 
 </body>
 

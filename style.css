@@ -117,128 +117,10 @@ h1 {
     border-color: #a86752;
 
     transform: translateY(-2px);
-}* {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
 }
 
-body {
-    font-family: Georgia, 'Times New Roman', serif;
-    background: #f5eee7;
-    color: #3f332c;
-}
-
-.landing {
-    min-height: 100vh;
-
-    display: flex;
-    justify-content: center;
-    align-items: center;
-
-    padding: 24px;
-}
-
-.card {
-    width: 100%;
-    max-width: 430px;
-
-    background: #fffdf9;
-
-    padding: 55px 35px;
-
-    text-align: center;
-
-    border-radius: 28px;
-
-    box-shadow:
-        0 15px 40px rgba(63, 51, 44, 0.08);
-}
-
-.logo {
-    font-size: 32px;
-    margin-bottom: 18px;
-
-    color: #a86752;
-}
-
-h1 {
-    font-size: 42px;
-    font-weight: normal;
-
-    letter-spacing: 1px;
-
-    margin-bottom: 10px;
-}
-
-.tagline {
-    font-size: 15px;
-
-    color: #8b7b71;
-
-    letter-spacing: 0.5px;
-}
-
-.divider {
-    width: 50px;
-    height: 1px;
-
-    background: #c9aaa0;
-
-    margin: 35px auto;
-}
-
-.question {
-    font-size: 17px;
-
-    margin-bottom: 20px;
-}
-
-.user-buttons {
-    display: flex;
-    flex-direction: column;
-
-    gap: 12px;
-}
-
-.user-buttons button {
-    width: 100%;
-
-    padding: 15px 20px;
-
-    border: 1px solid #e6d9d0;
-
-    border-radius: 15px;
-
-    background: transparent;
-
-    color: #4a3b34;
-
-    font-family: inherit;
-    font-size: 16px;
-
-    cursor: pointer;
-
-    transition: all 0.25s ease;
-}
-
-.user-buttons button span {
-    margin-right: 8px;
-
-    color: #a86752;
-}
-
-.user-buttons button:hover {
-    background: #a86752;
-
-    color: white;
-
-    border-color: #a86752;
-
-    transform: translateY(-2px);
-}
-
-#login-form {
+#login-form,
+#reset-password-form {
     display: flex;
     flex-direction: column;
 
@@ -247,13 +129,16 @@ h1 {
     gap: 10px;
 }
 
-#login-form label {
+#login-form label,
+#reset-password-form label {
     font-size: 14px;
 
     color: #6f5e55;
 }
 
-#password {
+#password,
+#new-password,
+#confirm-password {
     width: 100%;
 
     padding: 14px 16px;
@@ -271,7 +156,9 @@ h1 {
     outline: none;
 }
 
-#password:focus {
+#password:focus,
+#new-password:focus,
+#confirm-password:focus {
     border-color: #a86752;
 }
 
@@ -299,7 +186,8 @@ h1 {
     opacity: 0.9;
 }
 
-#login-message {
+#login-message,
+#reset-message {
     margin-top: 15px;
 
     font-size: 14px;
@@ -1064,245 +952,11 @@ body {
     margin-top: 18px;
 }
 
-.review-photo-gallery img {
-    width: 100%;
-    aspect-ratio: 1 / 1;
-    object-fit: cover;
-    border-radius: 12px;
-}
-
 @media (max-width: 650px) {
 
     .photo-preview,
     .review-photo-gallery {
         grid-template-columns: repeat(2, 1fr);
-    }
-
-}
-
-css
-/* =========================
-   PHOTO LIGHTBOX
-========================= */
-
-.photo-lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 9999;
-
-    display: none;
-
-    justify-content: center;
-    align-items: center;
-
-    padding: 60px;
-
-    background: rgba(35, 27, 23, 0.92);
-
-    opacity: 0;
-
-    transition:
-        opacity 0.25s ease;
-}
-
-.photo-lightbox.active {
-    display: flex;
-    opacity: 1;
-}
-
-
-.lightbox-image {
-    max-width: 90vw;
-    max-height: 82vh;
-
-    object-fit: contain;
-
-    border-radius: 12px;
-
-    box-shadow:
-        0 20px 60px
-        rgba(0, 0, 0, 0.35);
-}
-
-
-/* CLOSE */
-
-.lightbox-close {
-    position: absolute;
-
-    top: 20px;
-    right: 25px;
-
-    width: 45px;
-    height: 45px;
-
-    border: none;
-    border-radius: 50%;
-
-    background: rgba(255, 255, 255, 0.12);
-
-    color: white;
-
-    font-family: Arial, sans-serif;
-
-    font-size: 30px;
-    line-height: 1;
-
-    cursor: pointer;
-
-    transition:
-        background 0.2s ease,
-        transform 0.2s ease;
-}
-
-.lightbox-close:hover {
-    background: rgba(255, 255, 255, 0.22);
-
-    transform:
-        rotate(90deg);
-}
-
-
-/* PREV / NEXT */
-
-.lightbox-nav {
-    position: absolute;
-
-    top: 50%;
-
-    transform:
-        translateY(-50%);
-
-    width: 50px;
-    height: 50px;
-
-    border: none;
-    border-radius: 50%;
-
-    background:
-        rgba(255, 255, 255, 0.12);
-
-    color: white;
-
-    font-family: Arial, sans-serif;
-
-    font-size: 42px;
-    line-height: 42px;
-
-    cursor: pointer;
-
-    transition:
-        background 0.2s ease,
-        transform 0.2s ease;
-}
-
-.lightbox-nav:hover {
-    background:
-        rgba(255, 255, 255, 0.22);
-}
-
-
-.lightbox-prev {
-    left: 25px;
-}
-
-
-.lightbox-next {
-    right: 25px;
-}
-
-
-.lightbox-counter {
-    position: absolute;
-
-    bottom: 20px;
-    left: 50%;
-
-    transform:
-        translateX(-50%);
-
-    color: white;
-
-    font-size: 13px;
-
-    letter-spacing: 1px;
-
-    background:
-        rgba(0, 0, 0, 0.25);
-
-    padding:
-        7px 12px;
-
-    border-radius: 20px;
-}
-
-
-/* =========================
-   REVIEW PHOTO CLICK
-========================= */
-
-.review-photo-gallery img {
-    cursor: pointer;
-
-    transition:
-        transform 0.2s ease,
-        opacity 0.2s ease;
-}
-
-.review-photo-gallery img:hover {
-    transform:
-        scale(1.03);
-
-    opacity: 0.9;
-}
-
-
-/* =========================
-   MOBILE
-========================= */
-
-@media (max-width: 650px) {
-
-    .photo-lightbox {
-        padding: 25px;
-    }
-
-
-    .lightbox-image {
-        max-width: 92vw;
-        max-height: 75vh;
-
-        border-radius: 10px;
-    }
-
-
-    .lightbox-close {
-        top: 15px;
-        right: 15px;
-
-        width: 40px;
-        height: 40px;
-
-        font-size: 27px;
-    }
-
-
-    .lightbox-nav {
-        width: 42px;
-        height: 42px;
-
-        font-size: 34px;
-        line-height: 34px;
-    }
-
-
-    .lightbox-prev {
-        left: 10px;
-    }
-
-
-    .lightbox-next {
-        right: 10px;
     }
 
 }
@@ -2058,73 +1712,6 @@ css
 }
 
 /* =====================================================
-   LITTLE THINGS ABOUT US - RESTORE SIZE
-===================================================== */
-
-.little-things-section {
-    margin-top: 65px;
-    padding-bottom: 45px;
-}
-
-.little-things-title h2 {
-    font-size: 25px;
-}
-
-.little-things-grid {
-    grid-template-columns: repeat(4, 1fr);
-    gap: 14px;
-}
-
-.little-thing-card {
-    padding: 23px 15px;
-}
-
-.little-thing-icon {
-    font-size: 20px;
-    margin-bottom: 12px;
-}
-
-.little-thing-value {
-    font-size: 18px;
-    margin-bottom: 7px;
-}
-
-.little-thing-label {
-    font-size: 11px;
-}
-
-@media (max-width: 850px) {
-
-    .little-things-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media (max-width: 650px) {
-
-    .little-things-section {
-        margin-top: 50px;
-    }
-
-    .little-things-title h2 {
-        font-size: 22px;
-    }
-
-    .little-things-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 10px;
-    }
-
-    .little-thing-card {
-        padding: 20px 12px;
-    }
-
-    .little-thing-value {
-        font-size: 16px;
-    }
-}
-
-/* =====================================================
    LITTLE THINGS ABOUT US - ORIGINAL CARD STYLE
 ===================================================== */
 
@@ -2240,4 +1827,242 @@ css
     .little-thing-value {
         font-size: 16px;
     }
+}
+
+/* =====================================================
+   PERBAIKAN AUDIT — TAMBAHAN
+   Class yang dipakai JavaScript tapi sebelumnya belum ada
+===================================================== */
+
+/* Kartu restoran di dashboard bisa diklik */
+.restaurant-card {
+    cursor: pointer;
+}
+
+.restaurant-image {
+    display: block;
+}
+
+/* Tombol khusus hak akses: disembunyikan dulu,
+   JavaScript yang memunculkan sesuai pengguna */
+#owner-actions,
+#restaurant-actions,
+#add-review-button {
+    display: none;
+}
+
+/* Tombol Google Maps di halaman detail */
+.maps-link-button {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    text-decoration: none;
+    background: #f5eee9;
+    color: #60483f;
+    font-size: 14px;
+    transition: opacity 0.2s ease;
+}
+
+.maps-link-button:hover {
+    opacity: 0.85;
+}
+
+/* Tanggal di kartu review */
+.review-date {
+    color: #9b8c83;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+/* Review masih kosong */
+.review-empty {
+    background: #fffdf9;
+    border: 1px dashed #e1d3ca;
+    border-radius: 18px;
+    padding: 35px 20px;
+    text-align: center;
+    color: #9b8c83;
+    font-size: 14px;
+    margin-bottom: 15px;
+}
+
+/* =====================================================
+   FORM TAMBAH / EDIT RESTORAN
+   (dipindahkan dari <style> di add-restaurant.html)
+===================================================== */
+
+#restaurant-form input[type="search"],
+#restaurant-form input[type="url"] {
+    width: 100%;
+    padding: 15px 16px;
+    border: 1px solid #e6d9d0;
+    border-radius: 13px;
+    background: #fffdf9;
+    color: #3f332c;
+    font-family: inherit;
+    font-size: 15px;
+    outline: none;
+}
+
+#restaurant-form input[type="search"]:focus,
+#restaurant-form input[type="url"]:focus {
+    border-color: #a86752;
+}
+
+#restaurant-form input[readonly] {
+    background: #f8f3ef;
+}
+
+.location-search-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+}
+
+.location-search-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.location-search-button {
+    padding: 0 16px;
+    border: 1px solid #d8c9c0;
+    border-radius: 10px;
+    background: #fff;
+    color: #60483f;
+    font-family: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.location-search-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.location-hint,
+.form-hint {
+    color: #888;
+    font-size: 13px;
+    margin-top: 8px;
+    line-height: 1.5;
+}
+
+.location-results {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.location-result {
+    width: 100%;
+    padding: 12px;
+    text-align: left;
+    border: 1px solid #eadfd9;
+    border-radius: 12px;
+    background: #fff;
+    color: #493b35;
+    font-family: inherit;
+    cursor: pointer;
+    line-height: 1.5;
+}
+
+.location-result:hover {
+    background: #faf4f0;
+}
+
+.location-result strong {
+    display: block;
+    margin-bottom: 4px;
+}
+
+.location-status {
+    font-size: 13px;
+    margin-top: 10px;
+    color: #78665d;
+    line-height: 1.5;
+}
+
+.location-selected {
+    display: none;
+    margin-top: 10px;
+    padding: 12px;
+    background: #f6f1ec;
+    border-radius: 12px;
+    color: #60483f;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.location-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.location-actions .location-search-button {
+    padding: 10px 14px;
+}
+
+.current-image-preview {
+    display: none;
+    width: 100%;
+    max-height: 220px;
+    object-fit: cover;
+    border-radius: 14px;
+    border: 1px solid #eadfd7;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 480px) {
+    .location-search-row {
+        flex-direction: column;
+    }
+
+    .location-search-button {
+        padding: 12px;
+    }
+}
+
+/* =====================================================
+   FOTO LAMA SAAT EDIT REVIEW
+===================================================== */
+
+.existing-photo-item {
+    position: relative;
+}
+
+.existing-photo-item img {
+    display: block;
+}
+
+.existing-photo-item.marked-delete img {
+    opacity: 0.35;
+}
+
+.existing-photo-remove {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+
+    padding: 4px 9px;
+
+    border: none;
+    border-radius: 20px;
+
+    background: rgba(255, 253, 249, 0.92);
+    color: #a86752;
+
+    font-family: inherit;
+    font-size: 12px;
+
+    cursor: pointer;
+}
+
+.submit-review-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transform: none;
 }

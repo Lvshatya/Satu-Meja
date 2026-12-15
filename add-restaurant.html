@@ -3,20 +3,13 @@
 
 <head>
     <meta charset="UTF-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1.0"
-    >
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Tambah Restoran — Satu Meja</title>
 
-    <link
-        rel="stylesheet"
-        href="style.css"
-    >
+    <!-- Semua style halaman ini sekarang ada di style.css -->
+    <link rel="stylesheet" href="style.css">
 </head>
-
 
 <body>
 
@@ -24,45 +17,39 @@
 
         <button
             class="back-dashboard"
+            type="button"
             onclick="goToDashboard()"
         >
             ← Satu Meja
         </button>
 
-        <div class="nav-logo">
-            Satu Meja
-        </div>
+        <div class="nav-logo">Satu Meja</div>
 
     </header>
 
 
     <main class="review-page">
 
-        <p class="small-title">
-            OUR FOOD JOURNEY
-        </p>
+        <p class="small-title">OUR FOOD JOURNEY</p>
 
+        <h1 id="restaurant-page-title">Tambah Restoran ♡</h1>
 
-        <h1>
-            Tambah Restoran ♡
-        </h1>
-
-
-        <p class="review-restaurant-name">
+        <p
+            id="restaurant-page-subtitle"
+            class="review-restaurant-name"
+        >
             Tambahkan tempat makan baru ke cerita kita.
         </p>
 
 
         <form id="restaurant-form">
 
-
-            <!-- NAMA RESTORAN -->
+            <!-- =========================
+                 NAMA RESTORAN
+            ========================== -->
 
             <div class="form-group">
-
-                <label for="restaurant-name">
-                    Nama restoran
-                </label>
+                <label for="restaurant-name">Nama restoran</label>
 
                 <input
                     type="text"
@@ -70,36 +57,135 @@
                     placeholder="Contoh: Mie Gacoan"
                     required
                 >
-
             </div>
 
 
-            <!-- LOKASI -->
+            <!-- =========================
+                 LOKASI
+            ========================== -->
 
             <div class="form-group">
 
-                <label for="restaurant-location">
-                    Lokasi
+                <label for="location-search">
+                    Cari lokasi restoran
+                </label>
+
+                <div class="location-search-row">
+                    <input
+                        type="search"
+                        id="location-search"
+                        placeholder="Nama resto atau alamat"
+                        autocomplete="off"
+                    >
+
+                    <button
+                        type="button"
+                        id="search-location-button"
+                        class="location-search-button"
+                    >
+                        Cari lokasi
+                    </button>
+                </div>
+
+                <p class="location-hint">
+                    Ketik nama resto beserta kota atau daerahnya,
+                    lalu pilih alamat yang paling sesuai.
+                </p>
+
+                <div
+                    id="location-status"
+                    class="location-status"
+                    role="status"
+                    aria-live="polite"
+                ></div>
+
+                <div
+                    id="location-results"
+                    class="location-results"
+                ></div>
+
+                <div
+                    id="location-selected"
+                    class="location-selected"
+                ></div>
+
+                <label for="restaurant-location" style="margin-top: 14px;">
+                    Alamat terpilih
                 </label>
 
                 <input
                     type="text"
                     id="restaurant-location"
-                    placeholder="Contoh: Bandung"
-                    required
+                    placeholder="Pilih hasil pencarian lokasi"
+                    readonly
                 >
+
+                <div class="location-actions">
+
+                    <button
+                        type="button"
+                        id="change-location-button"
+                        class="location-search-button"
+                        style="display: none;"
+                    >
+                        Ganti lokasi
+                    </button>
+
+                    <button
+                        type="button"
+                        id="manual-location-button"
+                        class="location-search-button"
+                    >
+                        Tulis alamat sendiri
+                    </button>
+
+                </div>
 
             </div>
 
 
-            <!-- FOTO -->
+            <!-- =========================
+                 GOOGLE MAPS LINK
+            ========================== -->
+
+            <div class="form-group">
+
+                <label for="restaurant-maps-url">
+                    Link Google Maps <span>(opsional)</span>
+                </label>
+
+                <input
+                    type="url"
+                    id="restaurant-maps-url"
+                    placeholder="https://maps.app.goo.gl/..."
+                    autocomplete="off"
+                >
+
+                <p class="form-hint">
+                    Buka restoran di Google Maps → Bagikan → Salin link,
+                    lalu tempel di sini. Kalau kosong, link akan dibuat
+                    otomatis dari lokasi yang kamu pilih.
+                </p>
+
+            </div>
+
+
+            <!-- =========================
+                 FOTO RESTORAN
+            ========================== -->
 
             <div class="form-group">
 
                 <label for="restaurant-image">
-                    Foto restoran
-                    <span>(opsional)</span>
+                    Foto restoran <span>(opsional)</span>
                 </label>
+
+                <img
+                    id="current-restaurant-image"
+                    class="current-image-preview"
+                    src=""
+                    alt="Foto restoran saat ini"
+                >
 
                 <input
                     type="file"
@@ -110,18 +196,15 @@
             </div>
 
 
-            <!-- BUTTON -->
-
             <button
                 type="submit"
+                id="restaurant-submit-button"
                 class="submit-review-button"
             >
                 Simpan Restoran ♡
             </button>
 
-
         </form>
-
 
     </main>
 

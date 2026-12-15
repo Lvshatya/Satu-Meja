@@ -1,6 +1,62 @@
+// =====================================================
+// SATU MEJA — script.js
+// -----------------------------------------------------
+// File ini dipakai oleh SEMUA halaman.
+// Setiap bagian hanya berjalan kalau elemen milik
+// halaman tersebut ada (misalnya #restaurant-list
+// hanya ada di dashboard.html).
+//
+// Isi file (urutan dari atas ke bawah):
+//  1. Pengaturan
+//  2. Helper umum
+//  3. Identitas & hak akses (Ella / Arka / Tamu)
+//  4. Navigasi (tombol-tombol onclick)
+//  5. Landing page (pilih user)
+//  6. Login & lupa password
+//  7. Reset password
+//  8. Data restoran & review (ambil dari Supabase)
+//  9. Foto (kompres, upload, hapus)
+// 10. Dashboard
+// 11. Detail restoran
+// 12. Lightbox foto
+// 13. Tambah / edit restoran
+// 14. Tambah / edit review
+// 15. Menjalankan halaman yang sedang dibuka
+// =====================================================
+
 console.log("SCRIPT.JS BERHASIL JALAN");
 
-let selectedUser = null;
+
+// =====================================================
+// 1. PENGATURAN
+// =====================================================
+
+// Satu-satunya yang boleh tambah/edit/hapus restoran
+const OWNER_NAME = "Ella";
+
+// Yang boleh menulis review
+const MEMBER_NAMES = ["Ella", "Arka"];
+
+// Email akun Supabase masing-masing
+const USER_EMAILS = {
+    Ella: "elfishasatya@gmail.com",
+    Arka: "naufalkenz@gmail.com"
+};
+
+// Nama bucket di Supabase Storage
+const REVIEW_PHOTO_BUCKET = "review-photos";
+const RESTAURANT_PHOTO_BUCKET = "restaurant-photos";
+
+const MAX_REVIEW_PHOTOS = 5;
+
+// Gambar cadangan kalau restoran belum punya foto
+const PLACEHOLDER_IMAGE =
+    "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4";
+
+
+// =====================================================
+// 2. HELPER UMUM
+// =====================================================
 
 function escapeHTML(value) {
     return String(value)
@@ -12,3920 +68,2290 @@ function escapeHTML(value) {
 }
 
 
-// =====================================================
-// HELPER SUPABASE
-// =====================================================
-
 function hasSupabaseClient() {
-
     return (
         typeof window.supabaseClient !== "undefined" &&
         window.supabaseClient !== null
     );
-
 }
 
 
-async function getCurrentAuthUser() {
+// Ambil parameter dari URL, contoh:
+// restaurant.html?id=123  → getUrlParam("id") = "123"
+function getUrlParam(name) {
+    const params = new URLSearchParams(window.location.search);
+    return params.get(name);
+}
 
-    if (!hasSupabaseClient()) {
 
-        console.warn(
-            "Supabase client tidak tersedia."
-        );
+// Dipakai halaman detail restoran
+function getSelectedRestaurantId() {
+    return getUrlParam("id");
+}
 
-        return null;
 
+// Ubah angka rating menjadi bintang, contoh 4 → ★★★★☆
+function renderStars(rating) {
+    const rounded = Math.round(Number(rating) || 0);
+    let stars = "";
+
+    for (let i = 1; i <= 5; i++) {
+        stars += i <= rounded ? "★" : "☆";
     }
 
+    return stars;
+}
+
+
+// Rata-rata rating dari daftar review
+function calculateAverageRating(reviews) {
+    if (!reviews || reviews.length === 0) {
+        return 0;
+    }
+
+    const total = reviews.reduce(function(sum, review) {
+        return sum + Number(review.rating || 0);
+    }, 0);
+
+    return Number((total / reviews.length).toFixed(1));
+}
+
+
+// Format tanggal Indonesia, contoh: 16 Desember 2026
+function formatDate(value) {
+    if (!value) return "";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "";
+
+    return date.toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    });
+}
+
+
+// Cek & rapikan link Google Maps.
+// Mengembalikan link yang aman, atau null kalau bukan link Google Maps.
+function normalizeGoogleMapsUrl(value) {
+    let raw = String(value || "").trim();
+
+    if (!raw) return null;
+
+    // Kalau orang lupa menulis https://
+    if (!/^https?:\/\//i.test(raw)) {
+        raw = "https://" + raw;
+    }
 
     try {
+        const parsed = new URL(raw);
+        const hostname = parsed.hostname.toLowerCase();
 
-        const {
-            data,
-            error
-        } =
-            await window.supabaseClient
-                .auth
-                .getUser();
+        const allowedHosts = [
+            "google.com",
+            "www.google.com",
+            "maps.google.com",
+            "google.co.id",
+            "www.google.co.id",
+            "maps.google.co.id",
+            "maps.app.goo.gl",
+            "goo.gl"
+        ];
 
+        const isGoogleMaps =
+            allowedHosts.includes(hostname) ||
+            hostname.endsWith(".google.com") ||
+            hostname.endsWith(".google.co.id");
+
+        if (
+            parsed.protocol !== "https:" &&
+            parsed.protocol !== "http:"
+        ) {
+            return null;
+        }
+
+        if (!isGoogleMaps) {
+            return null;
+        }
+
+        return parsed.href;
+
+    } catch {
+        return null;
+    }
+}
+
+
+// Kunci tombol supaya tidak diklik dua kali saat menyimpan
+function setButtonLoading(button, isLoading, loadingText) {
+    if (!button) return;
+
+    if (isLoading) {
+        button.dataset.originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = loadingText || "Menyimpan...";
+    } else {
+        button.disabled = false;
+        button.textContent =
+            button.dataset.originalText || button.textContent;
+    }
+}
+
+
+// =====================================================
+// 3. IDENTITAS & HAK AKSES
+// -----------------------------------------------------
+// Siapa yang sedang membuka website?
+// - Kalau ada sesi login Supabase → ambil nama dari tabel profiles
+// - Kalau tidak login tapi memilih "Tamu" → mode tamu
+// =====================================================
+
+async function getCurrentAuthUser() {
+    if (!hasSupabaseClient()) {
+        console.warn("Supabase client tidak tersedia.");
+        return null;
+    }
+
+    try {
+        const { data, error } =
+            await supabaseClient.auth.getSession();
 
         if (error) {
-
-            console.error(
-                "Gagal mengambil user:",
-                error
-            );
-
+            console.error("Gagal mengambil sesi:", error);
             return null;
-
         }
 
-
-        return data?.user || null;
+        return data?.session?.user || null;
 
     } catch (error) {
-
-        console.error(
-            "Supabase error:",
-            error
-        );
-
+        console.error("Supabase error:", error);
         return null;
+    }
+}
 
+
+async function loadCurrentIdentity() {
+    const guestIdentity = {
+        isLoggedIn: false,
+        isGuest: localStorage.getItem("selectedUser") === "Tamu",
+        user: null,
+        profile: null,
+        name: "Tamu",
+        canManageRestaurants: false,
+        canWriteReviews: false
+    };
+
+    const user = await getCurrentAuthUser();
+
+    if (!user) {
+        return guestIdentity;
     }
 
+    const { data: profile, error } = await supabaseClient
+        .from("profiles")
+        .select("id, name, role")
+        .eq("id", user.id)
+        .maybeSingle();
+
+    if (error) {
+        console.error("Gagal mengambil profile:", error);
+    }
+
+    const name = profile?.name || "";
+
+    return {
+        isLoggedIn: true,
+        isGuest: false,
+        user: user,
+        profile: profile || null,
+        name: name || "kamu",
+        canManageRestaurants: name === OWNER_NAME,
+        canWriteReviews: MEMBER_NAMES.includes(name)
+    };
+}
+
+
+// Disimpan supaya tidak mengambil data yang sama berkali-kali
+let currentIdentityPromise = null;
+
+function getCurrentIdentity() {
+    if (!currentIdentityPromise) {
+        currentIdentityPromise = loadCurrentIdentity();
+    }
+
+    return currentIdentityPromise;
+}
+
+
+// Penjaga halaman.
+// level:
+//  "viewer"   → boleh login atau Tamu
+//  "reviewer" → harus Ella atau Arka
+//  "owner"    → harus Ella
+async function requireAccess(level) {
+    const identity = await getCurrentIdentity();
+
+    if (level === "viewer") {
+        if (identity.isLoggedIn || identity.isGuest) {
+            return identity;
+        }
+
+        window.location.replace("index.html");
+        return null;
+    }
+
+    if (!identity.isLoggedIn) {
+        alert("Kamu harus login terlebih dahulu ♡");
+        window.location.replace("index.html");
+        return null;
+    }
+
+    if (level === "reviewer" && !identity.canWriteReviews) {
+        alert("Akun ini belum bisa menulis review ♡");
+        window.location.replace("dashboard.html");
+        return null;
+    }
+
+    if (level === "owner" && !identity.canManageRestaurants) {
+        alert("Hanya Ella yang bisa menambah atau mengubah restoran ♡");
+        window.location.replace("dashboard.html");
+        return null;
+    }
+
+    return identity;
 }
 
 
 // =====================================================
-// PILIH USER
+// 4. NAVIGASI
+// (fungsi-fungsi yang dipanggil lewat onclick di HTML)
 // =====================================================
 
-function selectUser(user) {
-
-    if (user === "Tamu") {
-
-        localStorage.removeItem(
-            "loggedIn"
-        );
-
-        localStorage.setItem(
-            "selectedUser",
-            "Tamu"
-        );
-
-        window.location.href =
-            "dashboard.html";
-
-        return;
-
-    }
+function goBack() {
+    window.location.href = "index.html";
+}
 
 
-    localStorage.setItem(
-        "selectedUser",
-        user
-    );
+function goToDashboard() {
+    window.location.href = "dashboard.html";
+}
 
-    localStorage.removeItem(
-        "loggedIn"
-    );
 
+function goToRestaurant(restaurantId) {
     window.location.href =
-        "login.html";
+        "restaurant.html?id=" + encodeURIComponent(restaurantId);
+}
 
+
+// Dipakai tombol "← Kembali" di review.html
+function goBackToRestaurant() {
+    const restaurantId = getUrlParam("restaurant");
+
+    if (restaurantId) {
+        goToRestaurant(restaurantId);
+    } else {
+        goToDashboard();
+    }
+}
+
+
+function addRestaurant() {
+    window.location.href = "add-restaurant.html";
+}
+
+
+async function logout() {
+    if (hasSupabaseClient()) {
+        const { error } = await supabaseClient.auth.signOut();
+
+        if (error) {
+            console.error("Gagal logout:", error);
+        }
+    }
+
+    localStorage.removeItem("selectedUser");
+    window.location.href = "index.html";
 }
 
 
 // =====================================================
-// LOGIN
+// 5. LANDING PAGE — PILIH USER
 // =====================================================
 
-const loginForm =
-    document.getElementById(
-        "login-form"
-    );
+async function selectUser(user) {
+    if (user === "Tamu") {
+        // Pastikan sesi Ella/Arka yang lama ikut keluar,
+        // supaya Tamu benar-benar hanya bisa melihat.
+        if (hasSupabaseClient()) {
+            await supabaseClient.auth.signOut();
+        }
+
+        localStorage.setItem("selectedUser", "Tamu");
+        window.location.href = "dashboard.html";
+        return;
+    }
+
+    localStorage.setItem("selectedUser", user);
+
+    // Kalau orang yang sama masih login, langsung ke dashboard
+    const identity = await getCurrentIdentity();
+
+    if (identity.isLoggedIn && identity.name === user) {
+        window.location.href = "dashboard.html";
+        return;
+    }
+
+    window.location.href = "login.html";
+}
 
 
-if (loginForm) {
+// =====================================================
+// 6. LOGIN & LUPA PASSWORD
+// =====================================================
 
-    const user =
-        localStorage.getItem(
-            "selectedUser"
-        );
+function initLoginPage() {
+    const loginForm = document.getElementById("login-form");
+    const user = localStorage.getItem("selectedUser");
+    const message = document.getElementById("login-message");
 
+    // Halaman login hanya untuk Ella / Arka
+    if (!USER_EMAILS[user]) {
+        window.location.replace("index.html");
+        return;
+    }
 
-    const title =
-        document.getElementById(
-            "login-title"
-        );
-
+    const title = document.getElementById("login-title");
 
     if (title) {
-
-        title.textContent =
-            `Hello, ${user}!`;
-
+        title.textContent = `Hello, ${user}!`;
     }
 
+    loginForm.addEventListener("submit", async function(event) {
+        event.preventDefault();
 
-    loginForm.addEventListener(
-        "submit",
-        async function(event) {
+        const password = document.getElementById("password").value;
+        const submitButton =
+            loginForm.querySelector('button[type="submit"]');
 
-            event.preventDefault();
-
-
-            const password =
-                document.getElementById(
-                    "password"
-                ).value;
-
-
-            const message =
-                document.getElementById(
-                    "login-message"
-                );
-
-
-            const emailMap = {
-
-                Ella:
-                    "elfishasatya@gmail.com",
-
-                Arka:
-                    "naufalkenz@gmail.com"
-
-            };
-
-
-            const email =
-                emailMap[user];
-
-
-            if (!email) {
-
-                message.textContent =
-                    "User tidak ditemukan ♡";
-
-                return;
-
-            }
-
-
-            if (!hasSupabaseClient()) {
-
-                message.textContent =
-                    "Koneksi database belum tersedia ♡";
-
-                return;
-
-            }
-
-
-            const {
-                error
-            } =
-                await supabaseClient
-                    .auth
-                    .signInWithPassword({
-
-                        email:
-                            email,
-
-                        password:
-                            password
-
-                    });
-
-
-            if (error) {
-
-                message.textContent =
-                    "Password salah ♡";
-
-                console.error(
-                    error
-                );
-
-                return;
-
-            }
-
-
-            localStorage.setItem(
-                "loggedIn",
-                "true"
-            );
-
-
-            window.location.href =
-                "dashboard.html";
-
+        if (!hasSupabaseClient()) {
+            message.textContent = "Koneksi database belum tersedia ♡";
+            return;
         }
-    );
 
-}
+        setButtonLoading(submitButton, true, "Masuk...");
+        message.textContent = "";
 
+        const { error } = await supabaseClient.auth.signInWithPassword({
+            email: USER_EMAILS[user],
+            password: password
+        });
 
-// =====================================================
-// FORGOT PASSWORD
-// =====================================================
+        setButtonLoading(submitButton, false);
 
-const forgotPasswordButton =
-    document.getElementById(
-        "forgot-password-button"
-    );
+        if (error) {
+            console.error(error);
+            message.textContent = "Password salah ♡";
+            return;
+        }
 
-
-if (forgotPasswordButton) {
-
-    forgotPasswordButton.addEventListener(
-        "click",
-        async function() {
-
-            const user =
-                localStorage.getItem(
-                    "selectedUser"
-                );
+        window.location.href = "dashboard.html";
+    });
 
 
-            const message =
-                document.getElementById(
-                    "login-message"
-                );
+    const forgotPasswordButton =
+        document.getElementById("forgot-password-button");
 
-
-            const emailMap = {
-
-                Ella:
-                    "elfishasatya@gmail.com",
-
-                Arka:
-                    "naufalkenz@gmail.com"
-
-            };
-
-
-            const email =
-                emailMap[user];
-
-
-            if (!email) {
-
-                message.textContent =
-                    "User tidak ditemukan ♡";
-
-                return;
-
-            }
-
-
+    if (forgotPasswordButton) {
+        forgotPasswordButton.addEventListener("click", async function() {
             if (!hasSupabaseClient()) {
-
-                message.textContent =
-                    "Koneksi database belum tersedia ♡";
-
+                message.textContent = "Koneksi database belum tersedia ♡";
                 return;
-
             }
 
+            // Alamat reset dibuat otomatis dari alamat website saat ini,
+            // jadi tetap jalan di localhost maupun setelah online.
+            const redirectUrl =
+                new URL("reset-password.html", window.location.href).href;
 
-            const {
-                error
-            } =
-                await supabaseClient
-                    .auth
-                    .resetPasswordForEmail(
-                        email,
-                        {
-                            redirectTo:
-                                "http://localhost:5500/reset-password.html"
-                        }
-                    );
+            message.textContent = "Mengirim email...";
 
+            const { error } =
+                await supabaseClient.auth.resetPasswordForEmail(
+                    USER_EMAILS[user],
+                    { redirectTo: redirectUrl }
+                );
 
             if (error) {
-
-                console.error(
-                    error
-                );
-
+                console.error(error);
                 message.textContent =
                     "Gagal mengirim email reset password ♡";
-
                 return;
-
             }
-
 
             message.textContent =
                 "Email reset password sudah dikirim ♡";
-
-        }
-    );
-
+        });
+    }
 }
 
 
 // =====================================================
-// LOAD RESTAURANTS
+// 7. RESET PASSWORD
+// =====================================================
+
+function initResetPasswordPage() {
+    const form = document.getElementById("reset-password-form");
+    const message = document.getElementById("reset-message");
+
+    form.addEventListener("submit", async function(event) {
+        event.preventDefault();
+
+        const newPassword =
+            document.getElementById("new-password").value;
+        const confirmPassword =
+            document.getElementById("confirm-password").value;
+        const submitButton =
+            form.querySelector('button[type="submit"]');
+
+        if (newPassword.length < 6) {
+            message.textContent = "Password minimal 6 karakter ♡";
+            return;
+        }
+
+        if (newPassword !== confirmPassword) {
+            message.textContent = "Password tidak sama ♡";
+            return;
+        }
+
+        // Sesi sementara ini dibuat otomatis oleh Supabase
+        // dari link yang ada di email.
+        const user = await getCurrentAuthUser();
+
+        if (!user) {
+            message.textContent =
+                "Link reset tidak valid atau sudah kedaluwarsa. " +
+                "Minta link baru dari halaman login ♡";
+            return;
+        }
+
+        setButtonLoading(submitButton, true, "Menyimpan...");
+
+        const { error } = await supabaseClient.auth.updateUser({
+            password: newPassword
+        });
+
+        setButtonLoading(submitButton, false);
+
+        if (error) {
+            console.error(error);
+            message.textContent = "Password gagal disimpan ♡";
+            return;
+        }
+
+        message.textContent =
+            "Password berhasil diganti ♡ Mengalihkan ke dashboard...";
+
+        setTimeout(goToDashboard, 1500);
+    });
+}
+
+
+// =====================================================
+// 8. DATA RESTORAN & REVIEW
 // =====================================================
 
 async function loadRestaurants() {
-
     if (!hasSupabaseClient()) {
-
         return [];
-
     }
 
-
-    const {
-        data,
-        error
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .select("*")
-            .order(
-                "created_at",
-                {
-                    ascending: false
-                }
-            );
-
+    const { data, error } = await supabaseClient
+        .from("restaurants")
+        .select("*")
+        .order("created_at", {
+            ascending: false
+        });
 
     if (error) {
-
-        console.error(
-            "Gagal mengambil restoran:",
-            error
-        );
-
+        console.error("Gagal mengambil restoran:", error);
         return [];
-
     }
-
 
     return data || [];
-
 }
 
 
-// =====================================================
-// GET RESTAURANT RATING
-// =====================================================
-
-async function getRestaurantRating(
-    restaurantId
-) {
-
+// Ambil SEMUA review sekaligus (lebih cepat daripada satu per satu)
+async function loadAllReviews() {
     if (!hasSupabaseClient()) {
-
-        return 0;
-
+        return [];
     }
 
-
-    const {
-        data: reviews,
-        error
-    } =
-        await supabaseClient
-            .from("reviews")
-            .select("rating")
-            .eq(
-                "restaurant_id",
-                restaurantId
-            );
-
+    const { data, error } = await supabaseClient
+        .from("reviews")
+        .select("id, restaurant_id, user_id, user_name, rating, review_text, created_at")
+        .order("created_at", {
+            ascending: false
+        });
 
     if (error) {
-
-        console.error(
-            "Gagal mengambil rating:",
-            error
-        );
-
-        return 0;
-
+        console.error("Gagal mengambil review:", error);
+        return [];
     }
 
+    return data || [];
+}
 
-    if (
-        !reviews ||
-        reviews.length === 0
-    ) {
 
+async function getRestaurantRating(restaurantId) {
+    if (!hasSupabaseClient()) {
         return 0;
-
     }
 
+    const { data: reviews, error } = await supabaseClient
+        .from("reviews")
+        .select("rating")
+        .eq("restaurant_id", restaurantId);
 
-    const total =
-        reviews.reduce(
-            function(
-                sum,
-                review
-            ) {
+    if (error) {
+        console.error("Gagal mengambil rating:", error);
+        return 0;
+    }
 
-                return (
-                    sum +
-                    Number(
-                        review.rating || 0
-                    )
-                );
-
-            },
-            0
-        );
-
-
-    return Number(
-        (
-            total /
-            reviews.length
-        ).toFixed(1)
-    );
-
+    return calculateAverageRating(reviews);
 }
 
 
 // =====================================================
-// DASHBOARD
+// 9. FOTO
 // =====================================================
 
-const restaurantList =
-    document.getElementById(
-        "restaurant-list"
+// Kecilkan foto sebelum diunggah (hasilnya JPG, sisi terpanjang 1600px).
+function compressImage(file, maxSize = 1600, quality = 0.82) {
+    return new Promise(function(resolve, reject) {
+        const objectUrl = URL.createObjectURL(file);
+        const image = new Image();
+
+        image.onload = function() {
+            URL.revokeObjectURL(objectUrl);
+
+            const width = image.naturalWidth;
+            const height = image.naturalHeight;
+            const scale = Math.min(1, maxSize / Math.max(width, height));
+
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(width * scale);
+            canvas.height = Math.round(height * scale);
+
+            const context = canvas.getContext("2d");
+
+            // Latar putih supaya PNG transparan tidak jadi hitam
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+            canvas.toBlob(function(blob) {
+                if (blob) {
+                    resolve(blob);
+                } else {
+                    reject(new Error("Gagal mengompres foto."));
+                }
+            }, "image/jpeg", quality);
+        };
+
+        image.onerror = function() {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error("Format foto tidak bisa dibaca browser."));
+        };
+
+        image.src = objectUrl;
+    });
+}
+
+
+// Unggah satu foto ke Storage. Mengembalikan path file-nya.
+async function uploadImage(bucket, folder, file) {
+    let body = file;
+    let contentType = file.type || "application/octet-stream";
+    let extension =
+        (file.name.split(".").pop() || "jpg").toLowerCase();
+
+    try {
+        body = await compressImage(file);
+        contentType = "image/jpeg";
+        extension = "jpg";
+    } catch (error) {
+        // Kalau gagal dikompres, unggah file aslinya saja
+        console.warn("Foto diunggah tanpa kompres:", error);
+    }
+
+    const path =
+        folder + "/" +
+        Date.now() + "-" +
+        Math.random().toString(36).substring(2, 8) +
+        "." + extension;
+
+    const { error } = await supabaseClient
+        .storage
+        .from(bucket)
+        .upload(path, body, {
+            contentType: contentType,
+            upsert: false
+        });
+
+    if (error) {
+        throw error;
+    }
+
+    return path;
+}
+
+
+// review_photos.photo_url berisi path file di bucket.
+// Fungsi ini mengubahnya menjadi link gambar yang bisa ditampilkan.
+function getReviewPhotoUrl(photoPath) {
+    if (!photoPath) return "";
+
+    if (/^https?:\/\//i.test(photoPath)) {
+        return photoPath;
+    }
+
+    const { data } = supabaseClient
+        .storage
+        .from(REVIEW_PHOTO_BUCKET)
+        .getPublicUrl(photoPath);
+
+    return data.publicUrl;
+}
+
+
+// Ambil path file dari link publik Storage (untuk menghapus file lama)
+function getStoragePathFromPublicUrl(url, bucket) {
+    const marker = "/storage/v1/object/public/" + bucket + "/";
+    const text = String(url || "");
+    const index = text.indexOf(marker);
+
+    if (index === -1) return null;
+
+    return decodeURIComponent(
+        text.substring(index + marker.length).split("?")[0]
     );
+}
 
 
-if (restaurantList) {
+// Hapus foto review: file di Storage + datanya di tabel review_photos
+async function deleteReviewPhotos(photos) {
+    if (!photos || photos.length === 0) return;
 
-    async function displayRestaurants(
-        restaurants
-    ) {
+    const paths = photos
+        .map(function(photo) { return photo.photo_url; })
+        .filter(function(path) {
+            return path && !/^https?:\/\//i.test(path);
+        });
 
-        restaurantList.innerHTML =
-            "";
+    if (paths.length > 0) {
+        const { error: storageError } = await supabaseClient
+            .storage
+            .from(REVIEW_PHOTO_BUCKET)
+            .remove(paths);
 
-
-        const restaurantCount =
-            document.getElementById(
-                "restaurant-count"
-            );
-
-
-        if (restaurantCount) {
-
-            restaurantCount.textContent =
-                `${restaurants.length} places`;
-
+        if (storageError) {
+            console.error("Gagal menghapus file foto:", storageError);
         }
-
-
-        if (
-            restaurants.length === 0
-        ) {
-
-            restaurantList.innerHTML = `
-
-                <div class="empty-state">
-
-                    <p>
-                        Belum ada restoran ♡
-                    </p>
-
-                    <small>
-                        Tambahkan restoran pertama
-                        untuk memulai.
-                    </small>
-
-                </div>
-
-            `;
-
-            return;
-
-        }
-
-
-        for (
-            const restaurant of restaurants
-        ) {
-
-            const card =
-                document.createElement(
-                    "div"
-                );
-
-
-            card.className =
-                "restaurant-card";
-
-
-            card.onclick =
-                function() {
-
-                    localStorage.setItem(
-                        "selectedRestaurant",
-                        JSON.stringify(
-                            restaurant
-                        )
-                    );
-
-
-                    localStorage.setItem(
-                        "selectedRestaurantId",
-                        restaurant.id
-                    );
-
-
-                    window.location.href =
-                        "restaurant.html";
-
-                };
-
-
-            const overallRating =
-                await getRestaurantRating(
-                    restaurant.id
-                );
-
-
-            card.innerHTML = `
-
-                <img
-                    class="restaurant-image"
-                    src="${
-                        restaurant.image_url ||
-                        "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4"
-                    }"
-                    alt="${escapeHTML(
-                        restaurant.name
-                    )}"
-                >
-
-                <div class="restaurant-info">
-
-                    <h3 class="restaurant-name">
-                        ${escapeHTML(
-                            restaurant.name
-                        )}
-                    </h3>
-
-                    <p class="restaurant-location">
-                        📍 ${
-                            escapeHTML(
-                                restaurant.location ||
-                                "Lokasi belum ditambahkan"
-                            )
-                        }
-                    </p>
-
-                    <p class="restaurant-rating">
-
-                        ${
-                            overallRating > 0
-                                ? `⭐ ${overallRating}`
-                                : "☆ Belum ada rating"
-                        }
-
-                    </p>
-
-                </div>
-
-            `;
-
-
-            restaurantList.appendChild(
-                card
-            );
-
-        }
-
     }
 
+    const ids = photos.map(function(photo) { return photo.id; });
 
-    async function initializeDashboard() {
+    const { error } = await supabaseClient
+        .from("review_photos")
+        .delete()
+        .in("id", ids);
 
-        const restaurants =
-            await loadRestaurants();
+    if (error) {
+        throw error;
+    }
+}
 
 
-        await displayRestaurants(
-            restaurants
-        );
+// =====================================================
+// 10. DASHBOARD
+// =====================================================
 
+let dashboardRestaurants = [];
+let dashboardReviews = [];
+let currentJourneyFilter = "all";
+
+
+async function initDashboardPage() {
+    const identity = await requireAccess("viewer");
+
+    if (!identity) return;
+
+    // Sapaan
+    const welcomeTitle = document.getElementById("welcome-title");
+
+    if (welcomeTitle) {
+        welcomeTitle.textContent = `Hai, ${identity.name}! ♡`;
     }
 
+    // Tombol tambah restoran hanya untuk Ella
+    const ownerActions = document.getElementById("owner-actions");
 
-    initializeDashboard();
+    if (ownerActions) {
+        ownerActions.style.display =
+            identity.canManageRestaurants ? "block" : "none";
+    }
 
+    // Ambil data restoran & review bersamaan
+    const results = await Promise.all([
+        loadRestaurants(),
+        loadAllReviews()
+    ]);
 
-    const searchInput =
-        document.getElementById(
-            "search-input"
-        );
+    dashboardRestaurants = results[0];
+    dashboardReviews = results[1];
 
+    displayRestaurants(dashboardRestaurants);
+    renderFoodJourney();
+    renderFavoritePlaces();
+    renderLittleThings();
+
+    // Pencarian
+    const searchInput = document.getElementById("search-input");
 
     if (searchInput) {
+        searchInput.addEventListener("input", function() {
+            const keyword = searchInput.value.trim().toLowerCase();
 
-        searchInput.addEventListener(
-            "input",
-            async function() {
+            const filtered = dashboardRestaurants.filter(function(restaurant) {
+                const name = (restaurant.name || "").toLowerCase();
+                const location = (restaurant.location || "").toLowerCase();
 
-                const keyword =
-                    searchInput.value
-                        .toLowerCase()
-                        .trim();
+                return name.includes(keyword) || location.includes(keyword);
+            });
 
-
-                const restaurants =
-                    await loadRestaurants();
-
-
-                const filteredRestaurants =
-                    restaurants.filter(
-                        function(
-                            restaurant
-                        ) {
-
-                            return (
-
-                                (
-                                    restaurant.name ||
-                                    ""
-                                )
-                                    .toLowerCase()
-                                    .includes(
-                                        keyword
-                                    )
-
-                                ||
-
-                                (
-                                    restaurant.location ||
-                                    ""
-                                )
-                                    .toLowerCase()
-                                    .includes(
-                                        keyword
-                                    )
-
-                            );
-
-                        }
-                    );
-
-
-                await displayRestaurants(
-                    filteredRestaurants
-                );
-
-            }
-        );
-
+            displayRestaurants(filtered, keyword);
+        });
     }
-
 }
 
 
-// =====================================================
-// LOAD RESTAURANT DETAIL
-// =====================================================
-
-async function loadRestaurantDetail(
-    restaurantId
-) {
-
-    if (!hasSupabaseClient()) {
-
-        console.error(
-            "Supabase client tidak tersedia."
-        );
-
-        return;
-
-    }
-
-
-    console.log(
-        "LOAD DETAIL RESTORAN:",
-        restaurantId
-    );
-
-
-    const {
-        data: restaurant,
-        error
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .select(
-                "id, name, location, image_url"
-            )
-            .eq(
-                "id",
-                restaurantId
-            )
-            .single();
-
-
-    if (
-        error ||
-        !restaurant
-    ) {
-
-        console.error(
-            "Gagal mengambil detail restoran:",
-            error
-        );
-
-        return;
-
-    }
-
-
-    console.log(
-        "DETAIL RESTORAN:",
-        restaurant
-    );
-
-
-    const detailName =
-        document.getElementById(
-            "detail-name"
-        );
-
-
-    if (detailName) {
-
-        detailName.textContent =
-            restaurant.name;
-
-    }
-
-
-    const detailLocation =
-        document.getElementById(
-            "detail-location"
-        );
-
-
-    if (detailLocation) {
-
-        detailLocation.textContent =
-            `📍 ${
-                restaurant.location ||
-                "Lokasi belum ditambahkan"
-            }`;
-
-    }
-
-
-    const detailImage =
-        document.getElementById(
-            "detail-image"
-        );
-
-
-    if (detailImage) {
-
-        detailImage.src =
-            restaurant.image_url ||
-            "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4";
-
-
-        detailImage.alt =
-            restaurant.name;
-
-    }
-
-
-    const detailRating =
-        document.getElementById(
-            "detail-rating"
-        );
-
-
-    if (detailRating) {
-
-        const rating =
-            await getRestaurantRating(
-                restaurant.id
-            );
-
-
-        if (rating > 0) {
-
-            detailRating.textContent =
-                `⭐ ${rating}`;
-
-        } else {
-
-            detailRating.textContent =
-                "☆ Belum ada rating";
-
-        }
-
-    }
-
+function getReviewsForRestaurant(restaurantId) {
+    return dashboardReviews.filter(function(review) {
+        return review.restaurant_id === restaurantId;
+    });
 }
 
 
-// =====================================================
-// LOAD RESTAURANT REVIEWS
-// =====================================================
+function displayRestaurants(restaurants, keyword) {
+    const restaurantList = document.getElementById("restaurant-list");
+    const restaurantCount = document.getElementById("restaurant-count");
 
-async function loadRestaurantReviews(
-    restaurantId
-) {
+    restaurantList.innerHTML = "";
 
-    console.log(
-        "LOAD REVIEWS DIPANGGIL:",
-        restaurantId
-    );
-
-    const reviewsContainer =
-        document.getElementById(
-            "saved-reviews"
-        );
-
-    if (!reviewsContainer) {
-        console.error(
-            "saved-reviews tidak ditemukan."
-        );
-        return;
+    if (restaurantCount) {
+        restaurantCount.textContent =
+            restaurants.length + (restaurants.length === 1 ? " place" : " places");
     }
 
-    if (!hasSupabaseClient()) {
-        console.error(
-            "Supabase belum tersedia."
-        );
-        return;
-    }
-
-    reviewsContainer.innerHTML =
-        "<p>Memuat review...</p>";
-
-    // ==============================
-    // USER YANG SEDANG LOGIN
-    // ==============================
-
-    const {
-        data: {
-            user: authUser
-        }
-    } =
-        await supabaseClient
-            .auth
-            .getUser();
-
-
-    // ==============================
-    // AMBIL REVIEW
-    // ==============================
-
-    const {
-        data: reviews,
-        error
-    } =
-        await supabaseClient
-            .from("reviews")
-            .select(`
-                id,
-                user_id,
-                user_name,
-                rating,
-                review_text,
-                created_at,
-                review_photos (
-                    id,
-                    photo_url
-                )
-            `)
-            .eq(
-                "restaurant_id",
-                restaurantId
-            )
-            .order(
-                "created_at",
-                {
-                    ascending: false
-                }
-            );
-
-
-    if (error) {
-
-        console.error(
-            "Gagal mengambil review:",
-            error
-        );
-
-        reviewsContainer.innerHTML = `
-            <div class="review-card">
-                <p class="review-text">
-                    Gagal memuat review.
-                </p>
-            </div>
-        `;
-
-        return;
-    }
-
-
-    console.log(
-        "REVIEW YANG DITEMUKAN:",
-        reviews
-    );
-
-
-    if (
-        !reviews ||
-        reviews.length === 0
-    ) {
-
-        reviewsContainer.innerHTML = `
-            <div class="review-card">
-                <p class="review-text">
-                    Belum ada review untuk restoran ini.
-                </p>
-            </div>
-        `;
-
-        return;
-    }
-
-
-    reviewsContainer.innerHTML = "";
-
-
-    // ==============================
-    // RENDER SETIAP REVIEW
-    // ==============================
-
-    for (
-        const review of reviews
-    ) {
-
-        const card =
-            document.createElement(
-                "div"
-            );
-
-        card.className =
-            "review-card";
-
-
-        const rating =
-            Number(
-                review.rating || 0
-            );
-
-        const stars =
-            "⭐".repeat(
-                rating
-            );
-
-
-        const date =
-            new Date(
-                review.created_at
-            );
-
-        const formattedDate =
-            date.toLocaleDateString(
-                "id-ID",
-                {
-                    day:
-                        "numeric",
-
-                    month:
-                        "long",
-
-                    year:
-                        "numeric"
-                }
-            );
-
-
-        // ==============================
-        // FOTO REVIEW
-        // ==============================
-
-        let photosHTML = "";
-
-
-        if (
-            review.review_photos &&
-            review.review_photos.length > 0
-        ) {
-
-            const photoURLs = [];
-
-
-            for (
-                const photo of
-                review.review_photos
-            ) {
-
-                let photoURL =
-                    photo.photo_url;
-
-
-                if (
-                    photoURL &&
-                    !photoURL.startsWith(
-                        "http"
-                    )
-                ) {
-
-                    const {
-                        data: signedData,
-                        error: signedError
-                    } =
-                        await supabaseClient
-                            .storage
-                            .from(
-                                "review-photos"
-                            )
-                            .createSignedUrl(
-                                photoURL,
-                                60 * 60 * 24
-                            );
-
-
-                    if (
-                        signedError
-                    ) {
-
-                        console.error(
-                            "Gagal membuat signed URL:",
-                            signedError
-                        );
-
-                        continue;
-                    }
-
-
-                    photoURL =
-                        signedData?.signedUrl;
-                }
-
-
-                if (photoURL) {
-
-                    photoURLs.push(
-                        photoURL
-                    );
-
-                }
-            }
-
-
-            if (
-                photoURLs.length > 0
-            ) {
-
-                photosHTML = `
-                    <div class="review-photos">
-                `;
-
-
-                photoURLs.forEach(
-                    function(photoURL) {
-
-                        photosHTML += `
-                            <img
-                                src="${escapeHTML(
-                                    photoURL
-                                )}"
-                                class="review-photo"
-                                alt="Foto review"
-                                onclick="openReviewPhoto('${escapeFavoriteText(
-                                    photoURL
-                                )}')"
-                            >
-                        `;
-
-                    }
-                );
-
-
-                photosHTML += `
-                    </div>
-                `;
-            }
-        }
-
-
-        // ==============================
-        // TOMBOL EDIT / HAPUS
-        // HANYA UNTUK PEMILIK REVIEW
-        // ==============================
-
-        let reviewActions = "";
-
-
-        if (
-            authUser &&
-            review.user_id ===
-                authUser.id
-        ) {
-
-            reviewActions = `
-                <div class="review-actions">
-
-                    <button
-                        type="button"
-                        class="edit-review-button"
-                        onclick="editReview('${review.id}')"
-                    >
-                        ✏️ Edit
-                    </button>
-
-                    <button
-                        type="button"
-                        class="delete-review-button"
-                        onclick="deleteReview('${review.id}')"
-                    >
-                        🗑️ Hapus
-                    </button>
-
+    if (!restaurants || restaurants.length === 0) {
+        restaurantList.innerHTML = keyword
+            ? `
+                <div class="empty-result">
+                    <p>Tempat tidak ditemukan ♡</p>
+                    <span>Coba kata kunci lain</span>
+                </div>
+            `
+            : `
+                <div class="empty-result">
+                    <p>Belum ada restoran di sini ♡</p>
+                    <span>Tambahkan restoran pertama kalian!</span>
                 </div>
             `;
-        }
+        return;
+    }
 
+    restaurants.forEach(function(restaurant) {
+        const rating = calculateAverageRating(
+            getReviewsForRestaurant(restaurant.id)
+        );
 
-        // ==============================
-        // ISI CARD
-        // ==============================
+        const card = document.createElement("div");
+        card.className = "restaurant-card";
+
+        const image = restaurant.image_url || PLACEHOLDER_IMAGE;
+        const name = restaurant.name || "Restaurant";
+        const location = restaurant.location || "Lokasi belum ditambahkan";
 
         card.innerHTML = `
+            <img
+                src="${escapeHTML(image)}"
+                alt="${escapeHTML(name)}"
+                class="restaurant-image"
+            >
 
-            <div class="review-header">
+            <div class="restaurant-info">
+                <h3 class="restaurant-name">${escapeHTML(name)}</h3>
+                <p class="restaurant-location">${escapeHTML(location)}</p>
 
-                <div>
-
-                    <h3>
-                        ${escapeHTML(
-                            review.user_name ||
-                            "Someone"
-                        )} ♡
-                    </h3>
-
-                    <p class="review-stars">
-                        ${stars}
-                    </p>
-
-                </div>
-
+                <p class="restaurant-rating">
+                    ${rating > 0 ? "★ " + rating.toFixed(1) : "☆ Belum ada rating"}
+                </p>
             </div>
-
-
-            <p class="review-text">
-                ${escapeHTML(
-                    review.review_text ||
-                    ""
-                )}
-            </p>
-
-
-            <p class="review-date">
-                ${formattedDate}
-            </p>
-
-
-            ${photosHTML}
-
-
-            ${reviewActions}
-
         `;
 
+        card.addEventListener("click", function() {
+            goToRestaurant(restaurant.id);
+        });
 
-        reviewsContainer.appendChild(
-            card
-        );
-    }
+        restaurantList.appendChild(card);
+    });
 }
 
 
-// =====================================================
-// EDIT REVIEW
-// =====================================================
-
-window.editReview =
-    async function(reviewId) {
-
-        if (
-            !hasSupabaseClient()
-        ) {
-            return;
-        }
-
-
-        const {
-            data: {
-                user: authUser
-            }
-        } =
-            await supabaseClient
-                .auth
-                .getUser();
-
-
-        if (!authUser) {
-
-            alert(
-                "Kamu belum login ♡"
-            );
-
-            return;
-        }
-
-
-        // Ambil review
-        const {
-            data: review,
-            error: reviewError
-        } =
-            await supabaseClient
-                .from("reviews")
-                .select(`
-                    id,
-                    user_id,
-                    review_text
-                `)
-                .eq(
-                    "id",
-                    reviewId
-                )
-                .single();
-
-
-        if (
-            reviewError ||
-            !review
-        ) {
-
-            console.error(
-                reviewError
-            );
-
-            alert(
-                "Review tidak ditemukan."
-            );
-
-            return;
-        }
-
-
-        // Pastikan pemilik review
-        if (
-            review.user_id !==
-            authUser.id
-        ) {
-
-            alert(
-                "Kamu hanya bisa mengedit review milikmu sendiri."
-            );
-
-            return;
-        }
-
-
-        const newText =
-            prompt(
-                "Edit review kamu:",
-                review.review_text || ""
-            );
-
-
-        if (
-            newText === null
-        ) {
-            return;
-        }
-
-
-        if (
-            newText.trim() === ""
-        ) {
-
-            alert(
-                "Review tidak boleh kosong."
-            );
-
-            return;
-        }
-
-
-        // Update Supabase
-        const {
-            error: updateError
-        } =
-            await supabaseClient
-                .from("reviews")
-                .update({
-                    review_text:
-                        newText.trim()
-                })
-                .eq(
-                    "id",
-                    reviewId
-                )
-                .eq(
-                    "user_id",
-                    authUser.id
-                );
-
-
-        if (updateError) {
-
-            console.error(
-                updateError
-            );
-
-            alert(
-                "Review gagal diperbarui ♡"
-            );
-
-            return;
-        }
-
-
-        alert(
-            "Review berhasil diperbarui ♡"
-        );
-
-
-        location.reload();
-    };
-
-
-// =====================================================
-// HAPUS REVIEW
-// =====================================================
-
-window.deleteReview =
-    async function(reviewId) {
-
-        if (
-            !hasSupabaseClient()
-        ) {
-            return;
-        }
-
-
-        const {
-            data: {
-                user: authUser
-            }
-        } =
-            await supabaseClient
-                .auth
-                .getUser();
-
-
-        if (!authUser) {
-
-            alert(
-                "Kamu belum login ♡"
-            );
-
-            return;
-        }
-
-
-        // Ambil review
-        const {
-            data: review,
-            error: reviewError
-        } =
-            await supabaseClient
-                .from("reviews")
-                .select(`
-                    id,
-                    user_id
-                `)
-                .eq(
-                    "id",
-                    reviewId
-                )
-                .single();
-
-
-        if (
-            reviewError ||
-            !review
-        ) {
-
-            console.error(
-                reviewError
-            );
-
-            alert(
-                "Review tidak ditemukan."
-            );
-
-            return;
-        }
-
-
-        // Pastikan pemilik review
-        if (
-            review.user_id !==
-            authUser.id
-        ) {
-
-            alert(
-                "Kamu hanya bisa menghapus review milikmu sendiri."
-            );
-
-            return;
-        }
-
-
-        const confirmation =
-            confirm(
-                "Yakin mau menghapus review ini?"
-            );
-
-
-        if (
-            !confirmation
-        ) {
-            return;
-        }
-
-
-        // ==============================
-        // HAPUS FOTO DARI DATABASE
-        // ==============================
-
-        const {
-            error: photoDeleteError
-        } =
-            await supabaseClient
-                .from("review_photos")
-                .delete()
-                .eq(
-                    "review_id",
-                    reviewId
-                );
-
-
-        if (
-            photoDeleteError
-        ) {
-
-            console.error(
-                "Gagal menghapus foto review:",
-                photoDeleteError
-            );
-        }
-
-
-        // ==============================
-        // HAPUS REVIEW
-        // ==============================
-
-        const {
-            error: deleteError
-        } =
-            await supabaseClient
-                .from("reviews")
-                .delete()
-                .eq(
-                    "id",
-                    reviewId
-                )
-                .eq(
-                    "user_id",
-                    authUser.id
-                );
-
-
-        if (deleteError) {
-
-            console.error(
-                deleteError
-            );
-
-            alert(
-                "Review gagal dihapus ♡"
-            );
-
-            return;
-        }
-
-
-        alert(
-            "Review berhasil dihapus ♡"
-        );
-
-
-        location.reload();
-    };
-
-
-// =====================================================
-// RESTAURANT PAGE
-// =====================================================
-
-document.addEventListener(
-    "DOMContentLoaded",
-    async function() {
-
-        const restaurantDetail =
-            document.getElementById(
-                "restaurant-detail"
-            );
-
-
-        if (!restaurantDetail) {
-
-            return;
-
-        }
-
-
-        console.log(
-            "Restaurant page loaded."
-        );
-
-
-        const restaurantId =
-            localStorage.getItem(
-                "selectedRestaurantId"
-            );
-
-
-        console.log(
-            "SELECTED RESTAURANT ID:",
-            restaurantId
-        );
-
-
-        if (!restaurantId) {
-
-            console.error(
-                "Restaurant ID tidak ditemukan."
-            );
-
-            return;
-
-        }
-
-
-        // LOAD DETAIL RESTORAN
-        await loadRestaurantDetail(
-            restaurantId
-        );
-
-
-        // LOAD REVIEW
-        await loadRestaurantReviews(
-            restaurantId
-        );
-
-
-        // TOMBOL TAMBAH REVIEW
-        const addReviewButton =
-            document.getElementById(
-                "add-review-button"
-            );
-
-
-        if (addReviewButton) {
-
-            addReviewButton.addEventListener(
-                "click",
-                function() {
-
-                    const id =
-                        localStorage.getItem(
-                            "selectedRestaurantId"
-                        );
-
-
-                    if (!id) {
-
-                        alert(
-                            "Restoran belum dipilih."
-                        );
-
-                        return;
-
-                    }
-
-
-                    window.location.href =
-                        "review.html";
-
-                }
-            );
-
-        }
-
-
-        // AKSES EDIT / HAPUS
-        const actions =
-            document.getElementById(
-                "restaurant-actions"
-            );
-
-
-        if (actions) {
-
-            const user =
-                await getCurrentAuthUser();
-
-
-            if (!user) {
-
-                actions.style.display =
-                    "none";
-
-            } else {
-
-                const {
-                    data: profile,
-                    error
-                } =
-                    await supabaseClient
-                        .from("profiles")
-                        .select("role")
-                        .eq(
-                            "id",
-                            user.id
-                        )
-                        .single();
-
-
-                if (
-                    error ||
-                    !profile ||
-                    profile.role !== "ella"
-                ) {
-
-                    actions.style.display =
-                        "none";
-
-                }
-
-            }
-
-        }
-
-    }
-);
-
-
-// =====================================================
-// LOGOUT
-// =====================================================
-
-async function logout() {
-
-    if (hasSupabaseClient()) {
-
-        try {
-
-            await supabaseClient
-                .auth
-                .signOut();
-
-        } catch (error) {
-
-            console.error(
-                "Gagal logout:",
-                error
-            );
-
-        }
-
+// ---------- FOOD JOURNEY ----------
+
+function filterFoodJourney(person, button) {
+    currentJourneyFilter = person;
+
+    document
+        .querySelectorAll(".journey-filter button")
+        .forEach(function(item) {
+            item.classList.remove("active");
+        });
+
+    if (button) {
+        button.classList.add("active");
     }
 
-
-    localStorage.removeItem(
-        "selectedUser"
-    );
-
-    localStorage.removeItem(
-        "loggedIn"
-    );
-
-    localStorage.removeItem(
-        "selectedRestaurant"
-    );
-
-    localStorage.removeItem(
-        "selectedRestaurantId"
-    );
-
-    localStorage.removeItem(
-        "currentRestaurant"
-    );
-
-
-    window.location.href =
-        "index.html";
-
+    renderFoodJourney();
 }
 
 
-// =====================================================
-// KE HALAMAN REVIEW
-// =====================================================
+function renderFoodJourney() {
+    const list = document.getElementById("food-journey-list");
 
-function goToReview() {
+    if (!list) return;
 
-    const restaurantId =
-        localStorage.getItem(
-            "selectedRestaurantId"
-        );
+    const reviews = currentJourneyFilter === "all"
+        ? dashboardReviews
+        : dashboardReviews.filter(function(review) {
+            return review.user_name === currentJourneyFilter;
+        });
 
-
-    if (!restaurantId) {
-
-        alert(
-            "Restoran belum dipilih."
-        );
-
-        return;
-
-    }
-
-
-    window.location.href =
-        "review.html";
-
-}
-
-
-// =====================================================
-// TAMBAH RESTORAN
-// =====================================================
-
-function addRestaurant() {
-
-    const user =
-        localStorage.getItem(
-            "selectedUser"
-        );
-
-
-    if (
-        user !== "Ella"
-    ) {
-
-        alert(
-            "Kamu tidak memiliki akses untuk menambah restoran."
-        );
-
-        return;
-
-    }
-
-
-    window.location.href =
-        "add-restaurant.html";
-
-}
-
-
-// =====================================================
-// FORM TAMBAH RESTORAN
-// =====================================================
-
-const restaurantForm =
-    document.getElementById(
-        "restaurant-form"
+    // Statistik
+    const placeIds = new Set(
+        reviews.map(function(review) { return review.restaurant_id; })
     );
 
-
-if (restaurantForm) {
-
-    async function checkRestaurantAccess() {
-
-        if (!hasSupabaseClient()) {
-
-            alert(
-                "Koneksi database belum tersedia ♡"
-            );
-
-            return false;
-
-        }
-
-
-        const user =
-            await getCurrentAuthUser();
-
-
-        if (!user) {
-
-            window.location.href =
-                "index.html";
-
-            return false;
-
-        }
-
-
-        const {
-            data: profile,
-            error
-        } =
-            await supabaseClient
-                .from("profiles")
-                .select("role")
-                .eq(
-                    "id",
-                    user.id
-                )
-                .single();
-
-
-        if (
-            error ||
-            !profile ||
-            profile.role !== "ella"
-        ) {
-
-            alert(
-                "Kamu tidak memiliki akses ke halaman ini."
-            );
-
-            window.location.href =
-                "dashboard.html";
-
-            return false;
-
-        }
-
-
-        return true;
-
-    }
-
-
-    checkRestaurantAccess();
-
-
-    restaurantForm.addEventListener(
-        "submit",
-        async function(event) {
-
-            event.preventDefault();
-
-
-            if (!hasSupabaseClient()) {
-
-                alert(
-                    "Koneksi database belum tersedia ♡"
-                );
-
-                return;
-
-            }
-
-
-            const name =
-                document.getElementById(
-                    "restaurant-name"
-                ).value.trim();
-
-
-            const location =
-                document.getElementById(
-                    "restaurant-location"
-                ).value.trim();
-
-
-            const imageInput =
-                document.getElementById(
-                    "restaurant-image"
-                );
-
-
-            if (!name) {
-
-                alert(
-                    "Nama restoran wajib diisi."
-                );
-
-                return;
-
-            }
-
-
-            // CEK DUPLIKAT
-            const {
-                data: existingRestaurants,
-                error: duplicateError
-            } =
-                await supabaseClient
-                    .from("restaurants")
-                    .select("id, name")
-                    .ilike(
-                        "name",
-                        name
-                    );
-
-
-            if (duplicateError) {
-
-                console.error(
-                    duplicateError
-                );
-
-                alert(
-                    "Gagal mengecek nama restoran ♡"
-                );
-
-                return;
-
-            }
-
-
-            if (
-                existingRestaurants &&
-                existingRestaurants.length > 0
-            ) {
-
-                alert(
-                    "Restoran dengan nama tersebut sudah ada ♡"
-                );
-
-                return;
-
-            }
-
-
-            let imageUrl =
-                null;
-
-
-            // UPLOAD FOTO
-            if (
-                imageInput &&
-                imageInput.files &&
-                imageInput.files.length > 0
-            ) {
-
-                const file =
-                    imageInput.files[0];
-
-
-                const extension =
-                    file.name
-                        .split(".")
-                        .pop()
-                        .toLowerCase();
-
-
-                const fileName =
-                    `${crypto.randomUUID()}.${extension}`;
-
-
-                const {
-                    error: uploadError
-                } =
-                    await supabaseClient
-                        .storage
-                        .from(
-                            "restaurant-photos"
-                        )
-                        .upload(
-                            fileName,
-                            file,
-                            {
-                                upsert:
-                                    false
-                            }
-                        );
-
-
-                if (uploadError) {
-
-                    console.error(
-                        uploadError
-                    );
-
-                    alert(
-                        "Foto restoran gagal diupload ♡"
-                    );
-
-                    return;
-
-                }
-
-
-                const {
-                    data: signedData,
-                    error: signedError
-                } =
-                    await supabaseClient
-                        .storage
-                        .from(
-                            "restaurant-photos"
-                        )
-                        .createSignedUrl(
-                            fileName,
-                            60 * 60 * 24 * 365
-                        );
-
-
-                if (!signedError) {
-
-                    imageUrl =
-                        signedData?.signedUrl ||
-                        null;
-
-                }
-
-            }
-
-
-            // SIMPAN RESTORAN
-            const {
-                data,
-                error
-            } =
-                await supabaseClient
-                    .from("restaurants")
-                    .insert([
-                        {
-                            name:
-                                name,
-
-                            location:
-                                location,
-
-                            image_url:
-                                imageUrl
-                        }
-                    ])
-                    .select()
-                    .single();
-
-
-            if (error) {
-
-                console.error(
-                    error
-                );
-
-                alert(
-                    "Restoran gagal disimpan ♡"
-                );
-
-                return;
-
-            }
-
-
-            localStorage.setItem(
-                "selectedRestaurant",
-                JSON.stringify(
-                    data
-                )
-            );
-
-
-            localStorage.setItem(
-                "selectedRestaurantId",
-                data.id
-            );
-
-
-            alert(
-                "Restoran berhasil ditambahkan ♡"
-            );
-
-
-            window.location.href =
-                "dashboard.html";
-
-        }
-    );
-
-}
-
-
-// =====================================================
-// EDIT RESTORAN
-// =====================================================
-
-async function editRestaurant() {
-
-    if (!hasSupabaseClient()) {
-
-        alert(
-            "Koneksi database belum tersedia ♡"
-        );
-
-        return;
-
-    }
-
-
-    const user =
-        await getCurrentAuthUser();
-
-
-    if (!user) {
-
-        window.location.href =
-            "index.html";
-
-        return;
-
-    }
-
-
-    const {
-        data: profile,
-        error: profileError
-    } =
-        await supabaseClient
-            .from("profiles")
-            .select("role")
-            .eq(
-                "id",
-                user.id
-            )
-            .single();
-
-
-    if (
-        profileError ||
-        !profile ||
-        profile.role !== "ella"
-    ) {
-
-        alert(
-            "Kamu tidak memiliki akses untuk mengedit restoran."
-        );
-
-        return;
-
-    }
-
-
-    const restaurantId =
-        localStorage.getItem(
-            "selectedRestaurantId"
-        );
-
-
-    if (!restaurantId) {
-
-        alert(
-            "Restoran tidak ditemukan."
-        );
-
-        return;
-
-    }
-
-
-    const {
-        data: restaurant,
-        error: restaurantError
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .select("*")
-            .eq(
-                "id",
-                restaurantId
-            )
-            .single();
-
-
-    if (
-        restaurantError ||
-        !restaurant
-    ) {
-
-        console.error(
-            restaurantError
-        );
-
-        alert(
-            "Restoran tidak ditemukan."
-        );
-
-        return;
-
-    }
-
-
-    const newName =
-        prompt(
-            "Nama restoran:",
-            restaurant.name
-        );
-
-
-    if (
-        newName === null
-    ) {
-
-        return;
-
-    }
-
-
-    if (
-        newName.trim() === ""
-    ) {
-
-        alert(
-            "Nama restoran tidak boleh kosong."
-        );
-
-        return;
-
-    }
-
-
-    const newLocation =
-        prompt(
-            "Lokasi restoran:",
-            restaurant.location || ""
-        );
-
-
-    if (
-        newLocation === null
-    ) {
-
-        return;
-
-    }
-
-
-    const {
-        error: updateError
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .update({
-
-                name:
-                    newName.trim(),
-
-                location:
-                    newLocation.trim()
-
-            })
-            .eq(
-                "id",
-                restaurantId
-            );
-
-
-    if (updateError) {
-
-        console.error(
-            updateError
-        );
-
-        alert(
-            "Restoran gagal diperbarui ♡"
-        );
-
-        return;
-
-    }
-
-
-    alert(
-        "Restoran berhasil diperbarui ♡"
-    );
-
-
-    window.location.href =
-        "restaurant.html";
-
-}
-
-
-// =====================================================
-// HAPUS RESTORAN
-// =====================================================
-
-async function deleteRestaurant() {
-
-    if (!hasSupabaseClient()) {
-
-        alert(
-            "Koneksi database belum tersedia ♡"
-        );
-
-        return;
-
-    }
-
-
-    const user =
-        await getCurrentAuthUser();
-
-
-    if (!user) {
-
-        window.location.href =
-            "index.html";
-
-        return;
-
-    }
-
-
-    const {
-        data: profile,
-        error: profileError
-    } =
-        await supabaseClient
-            .from("profiles")
-            .select("role")
-            .eq(
-                "id",
-                user.id
-            )
-            .single();
-
-
-    if (
-        profileError ||
-        !profile ||
-        profile.role !== "ella"
-    ) {
-
-        alert(
-            "Kamu tidak memiliki akses untuk menghapus restoran."
-        );
-
-        return;
-
-    }
-
-
-    const restaurantId =
-        localStorage.getItem(
-            "selectedRestaurantId"
-        );
-
-
-    if (!restaurantId) {
-
-        alert(
-            "Restoran tidak ditemukan."
-        );
-
-        return;
-
-    }
-
-
-    const {
-        data: restaurant,
-        error: restaurantError
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .select("*")
-            .eq(
-                "id",
-                restaurantId
-            )
-            .single();
-
-
-    if (
-        restaurantError ||
-        !restaurant
-    ) {
-
-        console.error(
-            restaurantError
-        );
-
-        alert(
-            "Restoran tidak ditemukan."
-        );
-
-        return;
-
-    }
-
-
-    const confirmation =
-        confirm(
-            `Yakin mau menghapus "${restaurant.name}"?`
-        );
-
-
-    if (!confirmation) {
-
-        return;
-
-    }
-
-
-    const {
-        error: deleteError
-    } =
-        await supabaseClient
-            .from("restaurants")
-            .delete()
-            .eq(
-                "id",
-                restaurantId
-            );
-
-
-    if (deleteError) {
-
-        console.error(
-            deleteError
-        );
-
-        alert(
-            "Restoran gagal dihapus ♡"
-        );
-
-        return;
-
-    }
-
-
-    localStorage.removeItem(
-        "selectedRestaurantId"
-    );
-
-    localStorage.removeItem(
-        "selectedRestaurant"
-    );
-
-
-    alert(
-        "Restoran berhasil dihapus."
-    );
-
-
-    window.location.href =
-        "dashboard.html";
-
-}
-
-
-// =====================================================
-// TAMBAH RESTORAN - BACKUP
-// =====================================================
-
-function goToDashboard() {
-
-    window.location.href =
-        "dashboard.html";
-
-}
-
-
-// =====================================================
-// FOTO / LIGHTBOX
-// =====================================================
-
-let currentPhotos = [];
-
-let currentPhotoIndex = 0;
-
-
-function openReviewPhoto(
-    photoURL
-) {
-
-    currentPhotos = [
-        photoURL
-    ];
-
-    currentPhotoIndex = 0;
-
-
-    const lightbox =
-        document.getElementById(
-            "photo-lightbox"
-        );
-
-
-    if (!lightbox) {
-
-        window.open(
-            photoURL,
-            "_blank"
-        );
-
-        return;
-
-    }
-
-
-    updateLightbox();
-
-
-    lightbox.classList.add(
-        "active"
-    );
-
-
-    document.body.style.overflow =
-        "hidden";
-
-}
-
-
-function closePhotoViewer(
-    event
-) {
-
-    if (
-        event &&
-        event.target &&
-        (
-            event.target.id ===
-            "lightbox-image"
-
-            ||
-
-            event.target.classList.contains(
-                "lightbox-nav"
-            )
-        )
-    ) {
-
-        return;
-
-    }
-
-
-    const lightbox =
-        document.getElementById(
-            "photo-lightbox"
-        );
-
-
-    if (!lightbox) {
-
-        return;
-
-    }
-
-
-    lightbox.classList.remove(
-        "active"
-    );
-
-
-    document.body.style.overflow =
-        "";
-
-}
-
-
-function previousPhoto(
-    event
-) {
-
-    if (event) {
-
-        event.stopPropagation();
-
-    }
-
-
-    if (
-        currentPhotos.length <= 1
-    ) {
-
-        return;
-
-    }
-
-
-    currentPhotoIndex--;
-
-
-    if (
-        currentPhotoIndex < 0
-    ) {
-
-        currentPhotoIndex =
-            currentPhotos.length - 1;
-
-    }
-
-
-    updateLightbox();
-
-}
-
-
-function nextPhoto(
-    event
-) {
-
-    if (event) {
-
-        event.stopPropagation();
-
-    }
-
-
-    if (
-        currentPhotos.length <= 1
-    ) {
-
-        return;
-
-    }
-
-
-    currentPhotoIndex++;
-
-
-    if (
-        currentPhotoIndex >=
-        currentPhotos.length
-    ) {
-
-        currentPhotoIndex = 0;
-
-    }
-
-
-    updateLightbox();
-
-}
-
-
-function updateLightbox() {
-
-    const image =
-        document.getElementById(
-            "lightbox-image"
-        );
-
-
-    const counter =
-        document.getElementById(
-            "lightbox-counter"
-        );
-
-
-    if (!image) {
-
-        return;
-
-    }
-
-
-    if (
-        !currentPhotos[
-            currentPhotoIndex
-        ]
-    ) {
-
-        return;
-
-    }
-
-
-    image.src =
-        currentPhotos[
-            currentPhotoIndex
-        ];
-
-
-    if (counter) {
-
-        counter.textContent =
-            `${currentPhotoIndex + 1} / ${currentPhotos.length}`;
-
-    }
-
-}
-
-
-document.addEventListener(
-    "keydown",
-    function(event) {
-
-        const lightbox =
-            document.getElementById(
-                "photo-lightbox"
-            );
-
-
-        if (
-            !lightbox ||
-            !lightbox.classList.contains(
-                "active"
-            )
-        ) {
-
-            return;
-
-        }
-
-
-        if (
-            event.key ===
-            "Escape"
-        ) {
-
-            closePhotoViewer();
-
-        }
-
-
-        if (
-            event.key ===
-            "ArrowLeft"
-        ) {
-
-            previousPhoto(
-                event
-            );
-
-        }
-
-
-        if (
-            event.key ===
-            "ArrowRight"
-        ) {
-
-            nextPhoto(
-                event
-            );
-
-        }
-
-    }
-);
-
-
-// =====================================================
-// FOOD JOURNEY
-// =====================================================
-
-window.renderFavoritePlaces = async function() {
-
-    const restaurants =
-        JSON.parse(
-            localStorage.getItem(
-                "restaurants"
-            )
-        ) || [];
-
-
-    const reviews =
-        JSON.parse(
-            localStorage.getItem(
-                "reviews"
-            )
-        ) || [];
-
-
-    const placeCount =
-        document.getElementById(
-            "journey-place-count"
-        );
-
-
-    const reviewCount =
-        document.getElementById(
-            "journey-review-count"
-        );
-async function renderFoodJourney() {
-    const placeCount = document.getElementById("journey-place-count");
-    const reviewCount = document.getElementById("journey-review-count");
-    const averageRating = document.getElementById("journey-average-rating");
-    const journeyList = document.getElementById("food-journey-list");
-
-    if (!placeCount || !reviewCount || !averageRating || !journeyList) {
+    document.getElementById("journey-place-count").textContent =
+        placeIds.size;
+
+    document.getElementById("journey-review-count").textContent =
+        reviews.length;
+
+    document.getElementById("journey-average-rating").textContent =
+        calculateAverageRating(reviews).toFixed(1);
+
+    // Daftar perjalanan
+    list.innerHTML = "";
+
+    if (reviews.length === 0) {
+        list.innerHTML = `
+            <div class="journey-empty">
+                Belum ada cerita di sini ♡
+            </div>
+        `;
         return;
     }
 
-    if (!hasSupabaseClient()) {
-        console.error("Supabase client tidak tersedia.");
-        return;
-    }
+    reviews.forEach(function(review) {
+        const restaurant = dashboardRestaurants.find(function(item) {
+            return item.id === review.restaurant_id;
+        });
 
-    try {
-        // Ambil semua restoran
-        const { data: restaurants, error: restaurantError } =
-            await supabaseClient
-                .from("restaurants")
-                .select("id, name");
+        const item = document.createElement("div");
+        item.className = "journey-item";
 
-        if (restaurantError) {
-            console.error(
-                "Gagal mengambil restoran untuk Food Journey:",
-                restaurantError
-            );
-            return;
-        }
+        item.innerHTML = `
+            <p class="journey-date">
+                ${escapeHTML(formatDate(review.created_at))}
+            </p>
 
-        // Ambil semua review + nama restoran
-        const { data: reviews, error: reviewError } =
-            await supabaseClient
-                .from("reviews")
-                .select(`
-                    id,
-                    restaurant_id,
-                    user_name,
-                    rating,
-                    review_text,
-                    created_at,
-                    restaurants (
-                        name
-                    )
-                `)
-                .order("created_at", {
-                    ascending: false
-                });
-
-        if (reviewError) {
-            console.error(
-                "Gagal mengambil review untuk Food Journey:",
-                reviewError
-            );
-            return;
-        }
-
-        const restaurantData = restaurants || [];
-        const reviewData = reviews || [];
-
-        // Jumlah tempat
-        placeCount.textContent = restaurantData.length;
-
-        // Jumlah review
-        reviewCount.textContent = reviewData.length;
-
-        // Rata-rata rating
-        if (reviewData.length > 0) {
-            const totalRating = reviewData.reduce(
-                function (total, review) {
-                    return total + Number(review.rating || 0);
-                },
-                0
-            );
-
-            averageRating.textContent = (
-                totalRating / reviewData.length
-            ).toFixed(1);
-        } else {
-            averageRating.textContent = "0.0";
-        }
-
-        // Belum ada review
-        if (reviewData.length === 0) {
-            journeyList.innerHTML = `
-                <div class="journey-empty">
-                    <p>Belum ada cerita di sini ♡</p>
-                    <small>
-                        Tambahkan review pertama kalian
-                        untuk mulai food journey.
-                    </small>
-                </div>
-            `;
-            return;
-        }
-
-        // Tampilkan review terbaru dulu
-        journeyList.innerHTML = reviewData
-            .map(function (review) {
-                const date = new Date(
-                    review.created_at || Date.now()
-                );
-
-                const formattedDate =
-                    date.toLocaleDateString("id-ID", {
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric"
-                    });
-
-                const stars = "★".repeat(
-                    Number(review.rating || 0)
-                );
-
-                const user =
-                    review.user_name ||
-                    "Someone";
-
-                const restaurant =
-                    review.restaurants?.name ||
-                    "Restaurant";
-
-                const reviewText =
-                    review.review_text ||
-                    "Tidak ada cerita untuk review ini.";
-
-                return 
-                    <div class="journey-item">
-
-                        <div class="journey-date">
-                            ${formattedDate}
-                        </div>
-
-                        <div class="journey-card">
-
-                            <div class="journey-card-header">
-
-                                <div>
-
-                                    <div class="journey-restaurant">
-                                        ${escapeHTML(restaurant)}
-                                    </div>
-
-                                    <div class="journey-user">
-                                        ${escapeHTML(user)}
-                                    </div>
-
-                                </div>
-
-                                <div class="journey-rating">
-                                    ${stars}
-                                </div>
-
-                            </div>
-
-                            <div class="journey-review">
-                                ${escapeHTML(reviewText)}
-                            </div>
-
-                        </div>
-
+            <div class="journey-card">
+                <div class="journey-card-header">
+                    <div>
+                        <h3 class="journey-restaurant">
+                            ${escapeHTML(restaurant ? restaurant.name : "Restoran")}
+                        </h3>
+                        <p class="journey-user">
+                            oleh ${escapeHTML(review.user_name || "—")}
+                        </p>
                     </div>
-                ;
-            })
-            .join("");
 
-    } catch (error) {
-        console.error(
-            "Error Food Journey:",
-            error
-        );
-    }
-}
-
-
-// =====================================================
-// FAVORITE PLACES
-// =====================================================
-
-async function renderFavoritePlaces() {
-    const container = document.getElementById(
-        "favorite-places-list"
-    );
-
-    if (!container) {
-        return;
-    }
-
-    if (!hasSupabaseClient()) {
-        console.error("Supabase client tidak tersedia.");
-        return;
-    }
-
-    try {
-        // Ambil restoran
-        const { data: restaurants, error: restaurantError } =
-            await supabaseClient
-                .from("restaurants")
-                .select(`
-                    id,
-                    name,
-                    location,
-                    image_url
-                `);
-
-        if (restaurantError) {
-            console.error(
-                "Gagal mengambil restoran untuk Favorite Places:",
-                restaurantError
-            );
-            return;
-        }
-
-        // Ambil semua review
-        const { data: reviews, error: reviewError } =
-            await supabaseClient
-                .from("reviews")
-                .select(`
-                    id,
-                    restaurant_id,
-                    rating
-                `);
-
-        if (reviewError) {
-            console.error(
-                "Gagal mengambil review untuk Favorite Places:",
-                reviewError
-            );
-            return;
-        }
-
-        const restaurantData = restaurants || [];
-        const reviewData = reviews || [];
-
-        if (restaurantData.length === 0) {
-            container.innerHTML = 
-                <div class="favorite-empty">
-                    <p>Belum ada tempat favorit ♡</p>
-
-                    <small>
-                        Tambahkan review untuk mulai
-                        mengumpulkan tempat favorit.
-                    </small>
+                    <span class="journey-rating">
+                        ${renderStars(review.rating)}
+                    </span>
                 </div>
-            ;
-            return;
-        }
 
-        // Hitung rating setiap restoran
-        const favoriteRestaurants = restaurantData
-            .map(function (restaurant) {
+                <p class="journey-review">
+                    ${escapeHTML(review.review_text || "")}
+                </p>
+            </div>
+        `;
 
-                const restaurantReviews =
-                    reviewData.filter(function (review) {
-                        return (
-                            review.restaurant_id ===
-                            restaurant.id
-                        );
-                    });
+        item.querySelector(".journey-card")
+            .addEventListener("click", function() {
+                goToRestaurant(review.restaurant_id);
+            });
 
-                const reviewCount =
-                    restaurantReviews.length;
+        list.appendChild(item);
+    });
+}
 
-                let averageRating = 0;
 
-                if (reviewCount > 0) {
-                    const total =
-                        restaurantReviews.reduce(
-                            function (sum, review) {
-                                return (
-                                    sum +
-                                    Number(
-                                        review.rating || 0
-                                    )
-                                );
-                            },
-                            0
-                        );
+// ---------- OUR FAVORITE PLACES ----------
+// Restoran dengan rata-rata rating 4 ke atas, maksimal 6 tempat.
 
-                    averageRating =
-                        total / reviewCount;
-                }
+function renderFavoritePlaces() {
+    const list = document.getElementById("favorite-places-list");
+    const count = document.getElementById("favorite-place-count");
 
-                return {
-                    ...restaurant,
-                    reviewCount,
-                    averageRating
-                };
-            })
+    if (!list) return;
 
-            // Hanya tampilkan restoran yang sudah punya review
-            .filter(function (restaurant) {
-                return restaurant.reviewCount > 0;
-            })
+    const favorites = dashboardRestaurants
+        .map(function(restaurant) {
+            const reviews = getReviewsForRestaurant(restaurant.id);
 
-            // Rating tertinggi dulu
-            .sort(function (a, b) {
+            return {
+                restaurant: restaurant,
+                reviewCount: reviews.length,
+                average: calculateAverageRating(reviews)
+            };
+        })
+        .filter(function(item) {
+            return item.reviewCount > 0 && item.average >= 4;
+        })
+        .sort(function(a, b) {
+            return (b.average - a.average) || (b.reviewCount - a.reviewCount);
+        })
+        .slice(0, 6);
 
-                if (
-                    b.averageRating !==
-                    a.averageRating
-                ) {
-                    return (
-                        b.averageRating -
-                        a.averageRating
-                    );
-                }
+    if (count) {
+        count.textContent =
+            favorites.length + (favorites.length === 1 ? " place" : " places");
+    }
 
-                return (
-                    b.reviewCount -
-                    a.reviewCount
-                );
-            })
+    list.innerHTML = "";
 
-            // Maksimal 3 restoran
-            .slice(0, 3);
+    if (favorites.length === 0) {
+        list.innerHTML = `
+            <div class="favorite-place-empty">
+                Belum ada tempat favorit. Kasih rating ★4 ke atas ya ♡
+            </div>
+        `;
+        return;
+    }
 
-        if (favoriteRestaurants.length === 0) {
-            container.innerHTML = 
-                <div class="favorite-empty">
-                    <p>Belum ada tempat favorit ♡</p>
+    favorites.forEach(function(item, index) {
+        const restaurant = item.restaurant;
 
-                    <small>
-                        Tambahkan review untuk melihat
-                        tempat favorit kalian.
-                    </small>
+        const card = document.createElement("div");
+        card.className = "favorite-place-card";
+
+        card.innerHTML = `
+            <img
+                src="${escapeHTML(restaurant.image_url || PLACEHOLDER_IMAGE)}"
+                alt="${escapeHTML(restaurant.name || "Restaurant")}"
+                class="favorite-place-image"
+            >
+
+            <div class="favorite-place-content">
+                <p class="favorite-place-rank">#${index + 1} FAVORITE</p>
+
+                <h3 class="favorite-place-name">
+                    ${escapeHTML(restaurant.name || "Restaurant")}
+                </h3>
+
+                <p class="favorite-place-location">
+                    ${escapeHTML(restaurant.location || "Lokasi belum ditambahkan")}
+                </p>
+
+                <div class="favorite-place-rating">
+                    <span class="favorite-place-stars">
+                        ${renderStars(item.average)}
+                    </span>
+                    <span class="favorite-place-score">
+                        ${item.average.toFixed(1)}
+                    </span>
                 </div>
-            ;
-            return;
-        }
 
-        container.innerHTML =
-            favoriteRestaurants
-                .map(function (restaurant) {
+                <p class="favorite-place-reviews">
+                    ${item.reviewCount} review
+                </p>
+            </div>
+        `;
 
-                    const rating =
-                        restaurant.averageRating.toFixed(1);
+        card.addEventListener("click", function() {
+            goToRestaurant(restaurant.id);
+        });
 
-                    const stars =
-                        "★".repeat(
-                            Math.round(
-                                restaurant.averageRating
-                            )
-                        );
-
-                    return `
-                        <div class="favorite-card">
-
-                            <div class="favorite-image-wrapper">
-
-                                <img
-                                    src="${
-                                        restaurant.image_url ||
-                                        "https://via.placeholder.com/500x350?text=Restaurant"
-                                    }"
-                                    alt="${escapeHTML(
-                                        restaurant.name
-                                    )}"
-                                    class="favorite-image"
-                                >
-
-                            </div>
-
-                            <div class="favorite-content">
-
-                                <h3>
-                                    ${escapeHTML(
-                                        restaurant.name
-                                    )}
-                                </h3>
-
-                                <p class="favorite-location">
-                                    ${escapeHTML(
-                                        restaurant.location ||
-                                        "Lokasi tidak tersedia"
-                                    )}
-                                </p>
-
-                                <div class="favorite-rating">
-
-                                    <span>
-                                        ${stars}
-                                    </span>
-
-                                    <strong>
-                                        ${rating}
-                                    </strong>
-
-                                </div>
-
-                                <div class="favorite-review-count">
-
-                                    ${restaurant.reviewCount}
-                                    ${
-                                        restaurant.reviewCount === 1
-                                            ? "review"
-                                            : "reviews"
-                                    }
-
-                                </div>
-
-                            </div>
-
-                        </div>
-                    `;
-                })
-                .join("");
-
-    } catch (error) {
-        console.error(
-            "Error Favorite Places:",
-            error
-        );
-    }
+        list.appendChild(card);
+    });
 }
 
 
-// =====================================================
-// LITTLE NOTES
-// =====================================================
-
-const littleNotes = [
-
-    "Meals always taste better together ♡",
-
-    "One table, countless stories.",
-
-    "Every place holds a story of its own.",
-
-    "May there always be new places for us to discover.",
-
-    "Food first, memories forever.",
-
-    "Sometimes, a meal becomes a memory.",
-
-    "From one place to another.",
-
-    "May this little list keep growing.",
-
-    "Small moments can become the sweetest memories.",
-
-    "One review, one little story.",
-
-    "Different places, the same memories.",
-
-    "Some meals become memories.",
-
-    "It was never just about the food.",
-
-    "May we always find good food and new stories.",
-
-    "A little food diary of us.",
-
-    "Keeping our little stories here ♡",
-
-    "Every table has a story.",
-
-    "Eat, talk, and keep the memories.",
-
-    "Another place, another memory.",
-
-    "For all the little stories we have shared."
-
-];
-
-
-function showRandomLittleNote() {
-
-    const noteText =
-        document.getElementById(
-            "little-note-text"
-        );
-
-
-    if (!noteText) {
-
-        return;
-
-    }
-
-
-    const lastNote =
-        localStorage.getItem(
-            "lastLittleNote"
-        );
-
-
-    let availableNotes =
-        littleNotes.filter(
-            function(note) {
-
-                return (
-                    note !==
-                    lastNote
-                );
-
-            }
-        );
-
-
-    if (
-        availableNotes.length === 0
-    ) {
-
-        availableNotes =
-            littleNotes;
-
-    }
-
-
-    const randomIndex =
-        Math.floor(
-            Math.random() *
-            availableNotes.length
-        );
-
-
-    const selectedNote =
-        availableNotes[
-            randomIndex
-        ];
-
-
-    noteText.textContent =
-        selectedNote;
-
-
-    localStorage.setItem(
-        "lastLittleNote",
-        selectedNote
-    );
-
-}
-
-
-// =====================================================
-// LITTLE THINGS ABOUT US
-// =====================================================
-
-async function renderLittleThings() {
-
-    const mostVisitedElement =
-        document.getElementById(
-            "most-visited-place"
-        );
-
-
-    const ellaCountElement =
-        document.getElementById(
-            "ella-review-count"
-        );
-
-
-    const arkaCountElement =
-        document.getElementById(
-            "arka-review-count"
-        );
-
-
-    const totalMemoryElement =
-        document.getElementById(
-            "total-memory-count"
-        );
-
-
-    if (
-        !mostVisitedElement &&
-        !ellaCountElement &&
-        !arkaCountElement &&
-        !totalMemoryElement
-    ) {
-
-        return;
-
-    }
-
-
-    if (!hasSupabaseClient()) {
-
-        console.error(
-            "Supabase client tidak tersedia."
-        );
-
-        return;
-
-    }
-
-
-    try {
-
-        // =====================================================
-        // AMBIL SEMUA REVIEW DARI SUPABASE
-        // =====================================================
-
-        const {
-            data: reviews,
-            error: reviewError
-        } =
-            await supabaseClient
-                .from("reviews")
-                .select(`
-                    id,
-                    restaurant_id,
-                    user_name
-                `);
-
-
-        if (reviewError) {
-
-            console.error(
-                "Gagal mengambil reviews:",
-                reviewError
-            );
-
-            return;
-
+// ---------- LITTLE THINGS ABOUT US ----------
+
+function renderLittleThings() {
+    // Most Visited = restoran dengan review terbanyak
+    let mostVisited = null;
+    let mostVisitedCount = 0;
+
+    dashboardRestaurants.forEach(function(restaurant) {
+        const total = getReviewsForRestaurant(restaurant.id).length;
+
+        if (total > mostVisitedCount) {
+            mostVisited = restaurant;
+            mostVisitedCount = total;
         }
-
-
-        const allReviews =
-            reviews || [];
-
-
-        // =====================================================
-        // TOTAL MEMORIES
-        // =====================================================
-
-        if (totalMemoryElement) {
-
-            totalMemoryElement.textContent =
-                allReviews.length;
-
-        }
-
-
-        // =====================================================
-        // ELLA'S REVIEWS
-        // =====================================================
-
-        const ellaReviews =
-            allReviews.filter(
-                function(review) {
-
-                    const user =
-                        String(
-                            review.user_name || ""
-                        ).trim().toLowerCase();
-
-
-                    return user === "ella";
-
-                }
-            );
-
-
-        if (ellaCountElement) {
-
-            ellaCountElement.textContent =
-                ellaReviews.length;
-
-        }
-
-
-        // =====================================================
-        // ARKA'S REVIEWS
-        // =====================================================
-
-        const arkaReviews =
-            allReviews.filter(
-                function(review) {
-
-                    const user =
-                        String(
-                            review.user_name || ""
-                        ).trim().toLowerCase();
-
-
-                    return user === "arka";
-
-                }
-            );
-
-
-        if (arkaCountElement) {
-
-            arkaCountElement.textContent =
-                arkaReviews.length;
-
-        }
-
-
-        // =====================================================
-        // AMBIL DATA RESTAURANT
-        // =====================================================
-
-        const {
-            data: restaurants,
-            error: restaurantError
-        } =
-            await supabaseClient
-                .from("restaurants")
-                .select(`
-                    id,
-                    name
-                `);
-
-
-        if (restaurantError) {
-
-            console.error(
-                "Gagal mengambil restaurants:",
-                restaurantError
-            );
-
-            return;
-
-        }
-
-
-        // =====================================================
-        // HITUNG MOST VISITED
-        // =====================================================
-
-        const restaurantVisits = {};
-
-
-        allReviews.forEach(
-            function(review) {
-
-                const restaurantId =
-                    review.restaurant_id;
-
-
-                if (!restaurantId) {
-
-                    return;
-
-                }
-
-
-                if (
-                    !restaurantVisits[
-                        restaurantId
-                    ]
-                ) {
-
-                    restaurantVisits[
-                        restaurantId
-                    ] = 0;
-
-                }
-
-
-                restaurantVisits[
-                    restaurantId
-                ]++;
-
-            }
-        );
-
-
-        const visitedPlaces =
-            Object.entries(
-                restaurantVisits
-            );
-
-
-        // =====================================================
-        // BELUM ADA REVIEW
-        // =====================================================
-
-        if (
-            visitedPlaces.length === 0
-        ) {
-
-            if (mostVisitedElement) {
-
-                mostVisitedElement.textContent =
-                    "—";
-
-            }
-
-            return;
-
-        }
-
-
-        // =====================================================
-        // URUTKAN DARI YANG PALING SERING DIREVIEW
-        // =====================================================
-
-        visitedPlaces.sort(
-            function(a, b) {
-
-                return (
-                    b[1] -
-                    a[1]
-                );
-
-            }
-        );
-
-
-        const mostVisitedId =
-            visitedPlaces[0][0];
-
-
-        const mostVisitedRestaurant =
-            (restaurants || []).find(
-                function(restaurant) {
-
-                    return (
-                        restaurant.id ===
-                        mostVisitedId
-                    );
-
-                }
-            );
-
-
-        // =====================================================
-        // TAMPILKAN MOST VISITED
-        // =====================================================
-
-        if (mostVisitedElement) {
-
-            if (
-                mostVisitedRestaurant
-            ) {
-
-                mostVisitedElement.textContent =
-                    mostVisitedRestaurant.name;
-
-            } else {
-
-                mostVisitedElement.textContent =
-                    "—";
-
-            }
-
-        }
-
-
-    } catch (error) {
-
-        console.error(
-            "Error Little Things About Us:",
-            error
-        );
-
-    }
-
-}
-
-
-// =====================================================
-// DASHBOARD DOM READY
-// =====================================================
-
-document.addEventListener(
-    "DOMContentLoaded",
-    async function() {
-
-        await renderFoodJourney();
-
-        await renderFavoritePlaces();
-
-        showRandomLittleNote();
-
-        renderLittleThings();
-
-    }
-);
-
-// =====================================================
-// HELPER ESCAPE HTML
-// =====================================================
-
-function escapeHTML(value) {
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-}
-
-
-function escapeFavoriteText(text) {
-    return String(text)
-        .replace(/\\/g, "\\\\")
-        .replace(/'/g, "\\'")
-        .replace(/"/g, '\\"');
-}
-
-
-// =====================================================
-// BACK TO TOP
-// =====================================================
-
-function scrollToTop() {
-
-    window.scrollTo({
-
-        top:
-            0,
-
-        behavior:
-            "smooth"
-
     });
 
-}
+    const countFor = function(name) {
+        return dashboardReviews.filter(function(review) {
+            return review.user_name === name;
+        }).length;
+    };
 
+    const setText = function(id, value) {
+        const element = document.getElementById(id);
 
-// =====================================================
-// GENERIC PAGE CHECK
-// =====================================================
-
-function isDashboardPage() {
-
-    return Boolean(
-        document.getElementById(
-            "food-journey-list"
-        )
-    );
-
-}
-
-
-function isRestaurantPage() {
-
-    return Boolean(
-        document.getElementById(
-            "restaurant-detail"
-        )
-    );
-
-}
-
-
-function isReviewPage() {
-
-    return Boolean(
-        document.getElementById(
-            "review-form"
-        )
-    );
-
-}
-
-
-// =====================================================
-// RESET PASSWORD
-// =====================================================
-
-const resetPasswordForm =
-    document.getElementById(
-        "reset-password-form"
-    );
-
-
-if (resetPasswordForm) {
-
-    resetPasswordForm.addEventListener(
-        "submit",
-        async function(event) {
-
-            event.preventDefault();
-
-
-            const newPassword =
-                document.getElementById(
-                    "new-password"
-                ).value;
-
-
-            const confirmPassword =
-                document.getElementById(
-                    "confirm-password"
-                ).value;
-
-
-            const message =
-                document.getElementById(
-                    "reset-message"
-                );
-
-
-            if (
-                newPassword !==
-                confirmPassword
-            ) {
-
-                message.textContent =
-                    "Password tidak sama ♡";
-
-                return;
-
-            }
-
-
-            if (!hasSupabaseClient()) {
-
-                message.textContent =
-                    "Koneksi Supabase belum tersedia ♡";
-
-                return;
-
-            }
-
-
-            const {
-                error
-            } =
-                await supabaseClient
-                    .auth
-                    .updateUser({
-
-                        password:
-                            newPassword
-
-                    });
-
-
-            if (error) {
-
-                console.error(
-                    error
-                );
-
-                message.textContent =
-                    "Gagal mengubah password ♡";
-
-                return;
-
-            }
-
-
-            message.textContent =
-                "Password berhasil diubah ♡";
-
-
-            setTimeout(
-                function() {
-
-                    window.location.href =
-                        "index.html";
-
-                },
-                1500
-            );
-
+        if (element) {
+            element.textContent = value;
         }
-    );
+    };
 
+    setText("most-visited-place", mostVisited ? mostVisited.name : "—");
+    setText("ella-review-count", countFor("Ella"));
+    setText("arka-review-count", countFor("Arka"));
+    setText("total-memory-count", dashboardReviews.length);
 }
 
 
 // =====================================================
-// FINAL SAFETY HELPERS
+// 11. DETAIL RESTORAN
 // =====================================================
 
-function safeLogout() {
+let currentRestaurant = null;
+let currentIdentity = null;
 
-    logout();
 
+async function initRestaurantDetailPage() {
+    currentIdentity = await requireAccess("viewer");
+
+    if (!currentIdentity) return;
+
+    const restaurantId = getSelectedRestaurantId();
+
+    if (!restaurantId) {
+        console.error("ID restoran tidak ditemukan di URL.");
+        showRestaurantNotFound();
+        return;
+    }
+
+    // Tombol edit/hapus restoran hanya untuk Ella
+    const restaurantActions =
+        document.getElementById("restaurant-actions");
+
+    if (restaurantActions) {
+        restaurantActions.style.display =
+            currentIdentity.canManageRestaurants ? "flex" : "none";
+    }
+
+    // Tombol tambah review untuk Ella & Arka
+    const addReviewButton =
+        document.getElementById("add-review-button");
+
+    if (addReviewButton) {
+        addReviewButton.style.display =
+            currentIdentity.canWriteReviews ? "block" : "none";
+
+        addReviewButton.addEventListener("click", function() {
+            window.location.href =
+                "review.html?restaurant=" + encodeURIComponent(restaurantId);
+        });
+    }
+
+    // Tutup lightbox dengan tombol keyboard
+    document.addEventListener("keydown", function(event) {
+        const lightbox = document.getElementById("photo-lightbox");
+
+        if (!lightbox || !lightbox.classList.contains("active")) return;
+
+        if (event.key === "Escape") closePhotoViewer();
+        if (event.key === "ArrowLeft") previousPhoto();
+        if (event.key === "ArrowRight") nextPhoto();
+    });
+
+    await loadRestaurantDetail(restaurantId);
 }
 
 
-function requireSupabase(
-    message
-) {
+function showRestaurantNotFound() {
+    const detailName = document.getElementById("detail-name");
+    const detailLocation = document.getElementById("detail-location");
 
-    if (hasSupabaseClient()) {
-
-        return true;
-
+    if (detailName) {
+        detailName.textContent = "Restoran tidak ditemukan";
     }
 
+    if (detailLocation) {
+        detailLocation.textContent =
+            "Mungkin restoran ini sudah dihapus ♡";
+    }
 
-    alert(
-        message ||
-        "Koneksi Supabase belum tersedia ♡"
+    const actions = document.getElementById("restaurant-actions");
+    const addReview = document.getElementById("add-review-button");
+
+    if (actions) actions.style.display = "none";
+    if (addReview) addReview.style.display = "none";
+}
+
+
+async function loadRestaurantDetail(restaurantId) {
+    if (!hasSupabaseClient()) {
+        console.error("Supabase client tidak tersedia.");
+        return;
+    }
+
+    const { data: restaurant, error } = await supabaseClient
+        .from("restaurants")
+        .select("id, name, location, image_url, maps_url")
+        .eq("id", restaurantId)
+        .maybeSingle();
+
+    if (error || !restaurant) {
+        console.error("Gagal mengambil detail restoran:", error);
+        showRestaurantNotFound();
+        return;
+    }
+
+    currentRestaurant = restaurant;
+
+    document.title = restaurant.name + " — Satu Meja";
+
+    const detailName = document.getElementById("detail-name");
+
+    if (detailName) {
+        detailName.textContent = restaurant.name;
+    }
+
+    const detailLocation = document.getElementById("detail-location");
+
+    if (detailLocation) {
+        detailLocation.textContent =
+            `📍 ${restaurant.location || "Lokasi belum ditambahkan"}`;
+
+        const oldButton = document.getElementById(
+            "restaurant-maps-button"
+        );
+
+        if (oldButton) {
+            oldButton.remove();
+        }
+
+        const mapsUrl = normalizeGoogleMapsUrl(restaurant.maps_url);
+
+        if (mapsUrl) {
+            const mapsButton = document.createElement("a");
+
+            mapsButton.id = "restaurant-maps-button";
+            mapsButton.className = "maps-link-button";
+            mapsButton.href = mapsUrl;
+            mapsButton.target = "_blank";
+            mapsButton.rel = "noopener noreferrer";
+            mapsButton.textContent = "Lihat di Google Maps";
+
+            detailLocation.insertAdjacentElement(
+                "afterend",
+                mapsButton
+            );
+        }
+    }
+
+    const detailImage = document.getElementById("detail-image");
+
+    if (detailImage) {
+        detailImage.src = restaurant.image_url || PLACEHOLDER_IMAGE;
+        detailImage.alt = restaurant.name;
+    }
+
+    await loadRestaurantReviews(restaurant.id);
+}
+
+
+async function updateDetailRating(reviews) {
+    const detailRating = document.getElementById("detail-rating");
+
+    if (!detailRating) return;
+
+    const rating = calculateAverageRating(reviews);
+
+    detailRating.textContent = rating > 0
+        ? `⭐ ${rating}`
+        : "☆ Belum ada rating";
+}
+
+
+async function loadRestaurantReviews(restaurantId) {
+    const container = document.getElementById("saved-reviews");
+
+    if (!container) return;
+
+    const { data: reviews, error } = await supabaseClient
+        .from("reviews")
+        .select("id, user_id, user_name, rating, review_text, created_at, review_photos(id, photo_url, created_at)")
+        .eq("restaurant_id", restaurantId)
+        .order("created_at", {
+            ascending: false
+        });
+
+    if (error) {
+        console.error("Gagal mengambil review:", error);
+        container.innerHTML = `
+            <div class="review-empty">
+                Review gagal dimuat. Coba muat ulang halaman ♡
+            </div>
+        `;
+        return;
+    }
+
+    updateDetailRating(reviews || []);
+
+    container.innerHTML = "";
+
+    if (!reviews || reviews.length === 0) {
+        container.innerHTML = `
+            <div class="review-empty">
+                Belum ada review untuk tempat ini ♡
+            </div>
+        `;
+        return;
+    }
+
+    const myUserId = currentIdentity?.user?.id || null;
+
+    reviews.forEach(function(review) {
+        const photos = (review.review_photos || [])
+            .slice()
+            .sort(function(a, b) {
+                return new Date(a.created_at) - new Date(b.created_at);
+            });
+
+        const photoUrls = photos.map(function(photo) {
+            return getReviewPhotoUrl(photo.photo_url);
+        });
+
+        const isMine = myUserId && review.user_id === myUserId;
+
+        const card = document.createElement("div");
+        card.className = "review-card";
+
+        card.innerHTML = `
+            <div class="review-header">
+                <div>
+                    <h3>${escapeHTML(review.user_name || "—")}</h3>
+                    <p class="review-stars">${renderStars(review.rating)}</p>
+                </div>
+
+                <span class="review-date">
+                    ${escapeHTML(formatDate(review.created_at))}
+                </span>
+            </div>
+
+            <p class="review-text">${escapeHTML(review.review_text || "")}</p>
+
+            ${photoUrls.length > 0 ? `
+                <div class="review-photo-gallery">
+                    ${photoUrls.map(function(url, index) {
+                        return `
+                            <img
+                                src="${escapeHTML(url)}"
+                                alt="Foto review ${index + 1}"
+                                data-index="${index}"
+                                loading="lazy"
+                            >
+                        `;
+                    }).join("")}
+                </div>
+            ` : ""}
+
+            ${isMine ? `
+                <div class="review-actions">
+                    <button type="button" class="edit-review-button">
+                        ✏️ Edit
+                    </button>
+                    <button type="button" class="delete-review-button">
+                        🗑️ Hapus
+                    </button>
+                </div>
+            ` : ""}
+        `;
+
+        // Klik foto → buka lightbox
+        card.querySelectorAll(".review-photo-gallery img")
+            .forEach(function(img) {
+                img.addEventListener("click", function() {
+                    openPhotoViewer(photoUrls, Number(img.dataset.index));
+                });
+            });
+
+        if (isMine) {
+            card.querySelector(".edit-review-button")
+                .addEventListener("click", function() {
+                    window.location.href =
+                        "review.html?restaurant=" +
+                        encodeURIComponent(restaurantId) +
+                        "&review=" +
+                        encodeURIComponent(review.id);
+                });
+
+            card.querySelector(".delete-review-button")
+                .addEventListener("click", function() {
+                    deleteReview(review, photos);
+                });
+        }
+
+        container.appendChild(card);
+    });
+}
+
+
+async function deleteReview(review, photos) {
+    const yes = confirm("Hapus review ini beserta fotonya?");
+
+    if (!yes) return;
+
+    try {
+        await deleteReviewPhotos(photos);
+
+        const { error } = await supabaseClient
+            .from("reviews")
+            .delete()
+            .eq("id", review.id);
+
+        if (error) throw error;
+
+        alert("Review berhasil dihapus ♡");
+
+        await loadRestaurantReviews(currentRestaurant.id);
+
+    } catch (error) {
+        console.error("Gagal menghapus review:", error);
+        alert("Review gagal dihapus ♡");
+    }
+}
+
+
+function editRestaurant() {
+    if (!currentRestaurant) return;
+
+    window.location.href =
+        "add-restaurant.html?id=" + encodeURIComponent(currentRestaurant.id);
+}
+
+
+async function deleteRestaurant() {
+    if (!currentRestaurant) return;
+
+    const yes = confirm(
+        `Hapus "${currentRestaurant.name}"?\n\n` +
+        "Semua review dan foto di restoran ini juga akan terhapus."
     );
 
+    if (!yes) return;
 
-    return false;
+    try {
+        // 1. Ambil semua review + foto restoran ini
+        const { data: reviews, error: reviewsError } = await supabaseClient
+            .from("reviews")
+            .select("id, review_photos(id, photo_url)")
+            .eq("restaurant_id", currentRestaurant.id);
 
+        if (reviewsError) throw reviewsError;
+
+        // 2. Hapus semua foto review
+        const allPhotos = [];
+
+        (reviews || []).forEach(function(review) {
+            (review.review_photos || []).forEach(function(photo) {
+                allPhotos.push(photo);
+            });
+        });
+
+        await deleteReviewPhotos(allPhotos);
+
+        // 3. Hapus semua review
+        if (reviews && reviews.length > 0) {
+            const { error: deleteReviewsError } = await supabaseClient
+                .from("reviews")
+                .delete()
+                .eq("restaurant_id", currentRestaurant.id);
+
+            if (deleteReviewsError) throw deleteReviewsError;
+        }
+
+        // 4. Hapus foto restoran (kalau disimpan di Storage kita)
+        const imagePath = getStoragePathFromPublicUrl(
+            currentRestaurant.image_url,
+            RESTAURANT_PHOTO_BUCKET
+        );
+
+        if (imagePath) {
+            await supabaseClient
+                .storage
+                .from(RESTAURANT_PHOTO_BUCKET)
+                .remove([imagePath]);
+        }
+
+        // 5. Hapus restorannya
+        const { error } = await supabaseClient
+            .from("restaurants")
+            .delete()
+            .eq("id", currentRestaurant.id);
+
+        if (error) throw error;
+
+        alert("Restoran berhasil dihapus ♡");
+        goToDashboard();
+
+    } catch (error) {
+        console.error("Gagal menghapus restoran:", error);
+        alert("Restoran gagal dihapus ♡");
+    }
+}
+
+
+// =====================================================
+// 12. LIGHTBOX FOTO
+// =====================================================
+
+let lightboxPhotos = [];
+let lightboxIndex = 0;
+
+
+function openPhotoViewer(photos, index) {
+    lightboxPhotos = photos || [];
+    lightboxIndex = index || 0;
+
+    const lightbox = document.getElementById("photo-lightbox");
+
+    if (!lightbox || lightboxPhotos.length === 0) return;
+
+    const showNav = lightboxPhotos.length > 1;
+
+    document.getElementById("lightbox-prev").style.display =
+        showNav ? "block" : "none";
+
+    document.getElementById("lightbox-next").style.display =
+        showNav ? "block" : "none";
+
+    updateLightboxImage();
+
+    lightbox.classList.add("active");
+    document.body.style.overflow = "hidden";
+}
+
+
+function updateLightboxImage() {
+    document.getElementById("lightbox-image").src =
+        lightboxPhotos[lightboxIndex];
+
+    document.getElementById("lightbox-counter").textContent =
+        (lightboxIndex + 1) + " / " + lightboxPhotos.length;
+}
+
+
+// Dipanggil saat klik latar gelap (dengan event)
+// atau tombol × (tanpa event)
+function closePhotoViewer(event) {
+    const lightbox = document.getElementById("photo-lightbox");
+
+    if (!lightbox) return;
+
+    // Klik di foto atau tombol panah → jangan ditutup
+    if (event && event.target !== lightbox) return;
+
+    lightbox.classList.remove("active");
+    document.body.style.overflow = "";
+}
+
+
+function previousPhoto(event) {
+    if (event) event.stopPropagation();
+    if (lightboxPhotos.length === 0) return;
+
+    lightboxIndex =
+        (lightboxIndex - 1 + lightboxPhotos.length) % lightboxPhotos.length;
+
+    updateLightboxImage();
+}
+
+
+function nextPhoto(event) {
+    if (event) event.stopPropagation();
+    if (lightboxPhotos.length === 0) return;
+
+    lightboxIndex = (lightboxIndex + 1) % lightboxPhotos.length;
+
+    updateLightboxImage();
+}
+
+
+// =====================================================
+// 13. TAMBAH / EDIT RESTORAN
+// -----------------------------------------------------
+// add-restaurant.html          → tambah restoran baru
+// add-restaurant.html?id=...   → edit restoran
+// =====================================================
+
+async function initRestaurantFormPage() {
+    const identity = await requireAccess("owner");
+
+    if (!identity) return;
+
+    const form = document.getElementById("restaurant-form");
+    const nameInput = document.getElementById("restaurant-name");
+    const searchInput = document.getElementById("location-search");
+    const searchButton = document.getElementById("search-location-button");
+    const locationInput = document.getElementById("restaurant-location");
+    const resultsContainer = document.getElementById("location-results");
+    const statusContainer = document.getElementById("location-status");
+    const selectedContainer = document.getElementById("location-selected");
+    const changeButton = document.getElementById("change-location-button");
+    const manualButton = document.getElementById("manual-location-button");
+    const mapsInput = document.getElementById("restaurant-maps-url");
+    const imageInput = document.getElementById("restaurant-image");
+    const currentImage = document.getElementById("current-restaurant-image");
+    const submitButton = document.getElementById("restaurant-submit-button");
+
+    const editId = getUrlParam("id");
+    let editingRestaurant = null;
+
+    // Lokasi dianggap sah kalau dipilih dari hasil pencarian,
+    // ditulis manual, atau lokasi lama saat edit.
+    let locationConfirmed = false;
+    let searchInProgress = false;
+
+
+    // ---------- MODE EDIT ----------
+
+    if (editId) {
+        const { data, error } = await supabaseClient
+            .from("restaurants")
+            .select("id, name, location, image_url, maps_url")
+            .eq("id", editId)
+            .maybeSingle();
+
+        if (error || !data) {
+            console.error("Restoran untuk diedit tidak ditemukan:", error);
+            alert("Restoran tidak ditemukan ♡");
+            goToDashboard();
+            return;
+        }
+
+        editingRestaurant = data;
+
+        document.title = "Edit Restoran — Satu Meja";
+        document.getElementById("restaurant-page-title").textContent =
+            "Edit Restoran ♡";
+        document.getElementById("restaurant-page-subtitle").textContent =
+            data.name;
+
+        nameInput.value = data.name || "";
+        mapsInput.value = data.maps_url || "";
+
+        if (data.location) {
+            locationInput.value = data.location;
+            locationConfirmed = true;
+            changeButton.style.display = "inline-block";
+        }
+
+        if (data.image_url) {
+            currentImage.src = data.image_url;
+            currentImage.style.display = "block";
+        }
+
+        submitButton.textContent = "Simpan Perubahan ♡";
+
+        // Tombol kembali mengarah ke detail restoran
+        const backButton = document.querySelector(".back-dashboard");
+
+        if (backButton) {
+            backButton.onclick = function() {
+                goToRestaurant(editId);
+            };
+        }
     }
 
+
+    // ---------- CARI LOKASI (OpenStreetMap) ----------
+
+    function resetLocation() {
+        locationConfirmed = false;
+        locationInput.value = "";
+        locationInput.readOnly = true;
+        locationInput.placeholder = "Pilih hasil pencarian lokasi";
+        selectedContainer.style.display = "none";
+        changeButton.style.display = "none";
+    }
+
+    function getPlaceTitle(place) {
+        const address = place.address || {};
+
+        return (
+            address.amenity ||
+            address.restaurant ||
+            address.cafe ||
+            address.fast_food ||
+            address.shop ||
+            place.name ||
+            place.display_name ||
+            "Lokasi restoran"
+        );
+    }
+
+    function selectLocation(place, title, address) {
+        locationConfirmed = true;
+        locationInput.readOnly = true;
+        locationInput.value = address;
+
+        selectedContainer.textContent = "✓ Lokasi dipilih: " + title;
+        selectedContainer.style.display = "block";
+        changeButton.style.display = "inline-block";
+        statusContainer.textContent = "Lokasi berhasil dipilih ♡";
+        resultsContainer.replaceChildren();
+
+        // Isi link Google Maps otomatis kalau masih kosong
+        if (!mapsInput.value.trim() && place.lat && place.lon) {
+            mapsInput.value =
+                "https://www.google.com/maps/search/?api=1&query=" +
+                place.lat + "," + place.lon;
+        }
+    }
+
+    async function searchLocations() {
+        const query = searchInput.value.trim();
+
+        if (query.length < 3) {
+            statusContainer.textContent =
+                "Masukkan nama restoran dan kota atau alamatnya terlebih dahulu.";
+            resultsContainer.replaceChildren();
+            return;
+        }
+
+        if (searchInProgress) return;
+
+        searchInProgress = true;
+        searchButton.disabled = true;
+        searchButton.textContent = "Mencari...";
+        statusContainer.textContent = "Sedang mencari lokasi...";
+        resultsContainer.replaceChildren();
+        resetLocation();
+
+        try {
+            const url = new URL("https://nominatim.openstreetmap.org/search");
+
+            url.searchParams.set("format", "jsonv2");
+            url.searchParams.set("q", query);
+            url.searchParams.set("limit", "6");
+            url.searchParams.set("addressdetails", "1");
+            url.searchParams.set("countrycodes", "id");
+            url.searchParams.set("accept-language", "id");
+
+            const response = await fetch(url.toString(), {
+                headers: {
+                    "Accept": "application/json"
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error("Pencarian lokasi gagal.");
+            }
+
+            const places = await response.json();
+
+            if (!places.length) {
+                statusContainer.textContent =
+                    "Lokasi belum ditemukan. Coba tambahkan nama kota, " +
+                    "atau klik \"Tulis alamat sendiri\".";
+                return;
+            }
+
+            statusContainer.textContent =
+                "Pilih lokasi yang benar dari hasil berikut:";
+
+            places.forEach(function(place) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "location-result";
+
+                const address = place.display_name || "Alamat tidak tersedia";
+                const title = getPlaceTitle(place);
+
+                const strong = document.createElement("strong");
+                strong.textContent = title;
+
+                const addressText = document.createElement("span");
+                addressText.textContent = address;
+
+                button.append(strong, addressText);
+
+                button.addEventListener("click", function() {
+                    selectLocation(place, title, address);
+                });
+
+                resultsContainer.appendChild(button);
+            });
+
+        } catch (error) {
+            console.error("Pencarian lokasi:", error);
+            statusContainer.textContent =
+                "Pencarian gagal. Periksa koneksi internet lalu coba lagi.";
+        } finally {
+            searchInProgress = false;
+            searchButton.disabled = false;
+            searchButton.textContent = "Cari lokasi";
+        }
+    }
+
+    searchButton.addEventListener("click", searchLocations);
+
+    searchInput.addEventListener("keydown", function(event) {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            searchLocations();
+        }
+    });
+
+    changeButton.addEventListener("click", function() {
+        resetLocation();
+        searchInput.focus();
+        statusContainer.textContent = "Cari dan pilih lokasi yang benar.";
+    });
+
+    manualButton.addEventListener("click", function() {
+        resultsContainer.replaceChildren();
+        selectedContainer.style.display = "none";
+        locationInput.readOnly = false;
+        locationInput.placeholder = "Tulis alamat restoran";
+        locationConfirmed = true;
+        changeButton.style.display = "inline-block";
+        statusContainer.textContent =
+            "Silakan tulis alamatnya sendiri di kolom \"Alamat terpilih\" ♡";
+        locationInput.focus();
+    });
+
+    // Preview foto baru
+    imageInput.addEventListener("change", function() {
+        const file = imageInput.files[0];
+
+        if (!file) return;
+
+        currentImage.src = URL.createObjectURL(file);
+        currentImage.style.display = "block";
+    });
+
+
+    // ---------- SIMPAN ----------
+
+    form.addEventListener("submit", async function(event) {
+        event.preventDefault();
+
+        const name = nameInput.value.trim();
+        const location = locationInput.value.trim();
+        const mapsRaw = mapsInput.value.trim();
+
+        if (!name) {
+            alert("Nama restoran belum diisi ♡");
+            nameInput.focus();
+            return;
+        }
+
+        if (!locationConfirmed || !location) {
+            statusContainer.textContent =
+                "Pilih lokasi dari hasil pencarian (atau tulis alamat sendiri) sebelum menyimpan.";
+            searchInput.focus();
+            return;
+        }
+
+        let mapsUrl = null;
+
+        if (mapsRaw) {
+            mapsUrl = normalizeGoogleMapsUrl(mapsRaw);
+
+            if (!mapsUrl) {
+                alert("Link Google Maps tidak valid ♡\nContoh: https://maps.app.goo.gl/...");
+                mapsInput.focus();
+                return;
+            }
+        }
+
+        setButtonLoading(submitButton, true, "Menyimpan...");
+
+        try {
+            // 1. Cek restoran duplikat (huruf besar/kecil diabaikan)
+            const safeName = name.replace(/[\\%_]/g, "\\$&");
+
+            const { data: sameName, error: checkError } = await supabaseClient
+                .from("restaurants")
+                .select("id, name")
+                .ilike("name", safeName);
+
+            if (checkError) throw checkError;
+
+            const duplicate = (sameName || []).find(function(item) {
+                return !editingRestaurant || item.id !== editingRestaurant.id;
+            });
+
+            if (duplicate) {
+                alert(`"${duplicate.name}" sudah ada di Satu Meja ♡`);
+                setButtonLoading(submitButton, false);
+                return;
+            }
+
+            // 2. Upload foto kalau ada
+            let imageUrl = editingRestaurant ? editingRestaurant.image_url : null;
+            const imageFile = imageInput.files[0];
+
+            if (imageFile) {
+                const path = await uploadImage(
+                    RESTAURANT_PHOTO_BUCKET,
+                    "restaurants",
+                    imageFile
+                );
+
+                const { data } = supabaseClient
+                    .storage
+                    .from(RESTAURANT_PHOTO_BUCKET)
+                    .getPublicUrl(path);
+
+                // Hapus foto lama dari Storage
+                const oldPath = getStoragePathFromPublicUrl(
+                    imageUrl,
+                    RESTAURANT_PHOTO_BUCKET
+                );
+
+                if (oldPath) {
+                    await supabaseClient
+                        .storage
+                        .from(RESTAURANT_PHOTO_BUCKET)
+                        .remove([oldPath]);
+                }
+
+                imageUrl = data.publicUrl;
+            }
+
+            const restaurantData = {
+                name: name,
+                location: location,
+                maps_url: mapsUrl,
+                image_url: imageUrl
+            };
+
+            // 3. Simpan ke Supabase
+            let savedId;
+
+            if (editingRestaurant) {
+                const { error } = await supabaseClient
+                    .from("restaurants")
+                    .update(restaurantData)
+                    .eq("id", editingRestaurant.id);
+
+                if (error) throw error;
+
+                savedId = editingRestaurant.id;
+
+            } else {
+                const { data, error } = await supabaseClient
+                    .from("restaurants")
+                    .insert(restaurantData)
+                    .select("id")
+                    .single();
+
+                if (error) throw error;
+
+                savedId = data.id;
+            }
+
+            alert(editingRestaurant
+                ? "Restoran berhasil diperbarui ♡"
+                : "Restoran berhasil disimpan ♡");
+
+            goToRestaurant(savedId);
+
+        } catch (error) {
+            console.error("Restoran gagal disimpan:", error);
+
+            // 23505 = nama sudah dipakai (dicek juga oleh database)
+            if (error && error.code === "23505") {
+                alert("Restoran dengan nama ini sudah ada ♡");
+            } else {
+                alert("Restoran gagal disimpan ♡");
+            }
+
+            setButtonLoading(submitButton, false);
+        }
+    });
 }
+
+
+// =====================================================
+// 14. TAMBAH / EDIT REVIEW
+// -----------------------------------------------------
+// review.html?restaurant=ID              → review baru
+// review.html?restaurant=ID&review=ID    → edit review
+// =====================================================
+
+async function initReviewPage() {
+    const identity = await requireAccess("reviewer");
+
+    if (!identity) return;
+
+    const restaurantId = getUrlParam("restaurant");
+    const reviewId = getUrlParam("review");
+
+    if (!restaurantId) {
+        alert("Restoran tidak ditemukan.");
+        goToDashboard();
+        return;
+    }
+
+    const form = document.getElementById("review-form");
+    const reviewTextInput = document.getElementById("review-text");
+    const ratingText = document.getElementById("rating-text");
+    const stars = document.querySelectorAll(".star-rating button");
+    const photoInput = document.getElementById("review-photo");
+    const photoPreview = document.getElementById("photo-preview");
+    const photoHint = document.getElementById("photo-hint");
+    const existingGroup = document.getElementById("existing-photos-group");
+    const existingContainer = document.getElementById("existing-photos");
+    const submitButton = form.querySelector('button[type="submit"]');
+
+    let selectedRating = 0;
+    let editingReview = null;
+    let existingPhotos = [];
+    const photosToDelete = new Set();
+
+
+    // ---------- NAMA RESTORAN ----------
+
+    const { data: restaurant, error: restaurantError } = await supabaseClient
+        .from("restaurants")
+        .select("id, name")
+        .eq("id", restaurantId)
+        .maybeSingle();
+
+    if (restaurantError || !restaurant) {
+        console.error(restaurantError);
+        alert("Restoran tidak ditemukan.");
+        goToDashboard();
+        return;
+    }
+
+    document.getElementById("review-restaurant").textContent =
+        restaurant.name;
+
+
+    // ---------- RATING ----------
+
+    function setRating(value) {
+        selectedRating = value;
+
+        stars.forEach(function(star) {
+            star.textContent =
+                Number(star.dataset.rating) <= selectedRating ? "★" : "☆";
+        });
+
+        ratingText.textContent = selectedRating > 0
+            ? selectedRating + " / 5"
+            : "Belum ada rating";
+    }
+
+    stars.forEach(function(star) {
+        star.addEventListener("click", function() {
+            setRating(Number(star.dataset.rating));
+        });
+    });
+
+
+    // ---------- FOTO ----------
+
+    function remainingPhotoSlots() {
+        const kept = existingPhotos.length - photosToDelete.size;
+        return Math.max(0, MAX_REVIEW_PHOTOS - kept);
+    }
+
+    function updatePhotoHint() {
+        const slots = remainingPhotoSlots();
+
+        photoHint.textContent = slots > 0
+            ? `Kamu bisa menambah ${slots} foto lagi ♡`
+            : "Sudah 5 foto. Hapus foto lama dulu untuk menambah ♡";
+
+        photoInput.disabled = slots === 0;
+    }
+
+    function renderExistingPhotos() {
+        existingContainer.innerHTML = "";
+
+        if (existingPhotos.length === 0) {
+            existingGroup.style.display = "none";
+            return;
+        }
+
+        existingGroup.style.display = "block";
+
+        existingPhotos.forEach(function(photo) {
+            const item = document.createElement("div");
+            item.className = "existing-photo-item";
+
+            const marked = photosToDelete.has(photo.id);
+
+            if (marked) {
+                item.classList.add("marked-delete");
+            }
+
+            const img = document.createElement("img");
+            img.src = getReviewPhotoUrl(photo.photo_url);
+            img.alt = "Foto review";
+
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "existing-photo-remove";
+            button.textContent = marked ? "Batal" : "Hapus";
+
+            button.addEventListener("click", function() {
+                if (photosToDelete.has(photo.id)) {
+                    photosToDelete.delete(photo.id);
+                } else {
+                    photosToDelete.add(photo.id);
+                }
+
+                renderExistingPhotos();
+                updatePhotoHint();
+            });
+
+            item.append(img, button);
+            existingContainer.appendChild(item);
+        });
+    }
+
+    function getNewPhotoFiles() {
+        return Array.from(photoInput.files).slice(0, remainingPhotoSlots());
+    }
+
+    photoInput.addEventListener("change", function() {
+        photoPreview.innerHTML = "";
+
+        const allFiles = Array.from(photoInput.files);
+        const files = getNewPhotoFiles();
+
+        if (allFiles.length > files.length) {
+            alert(`Maksimal ${MAX_REVIEW_PHOTOS} foto per review. ` +
+                `Hanya ${files.length} foto pertama yang dipakai ♡`);
+        }
+
+        files.forEach(function(file) {
+            const img = document.createElement("img");
+            img.src = URL.createObjectURL(file);
+            img.alt = "Preview foto";
+            photoPreview.appendChild(img);
+        });
+    });
+
+
+    // ---------- MODE EDIT ----------
+
+    if (reviewId) {
+        const { data: review, error } = await supabaseClient
+            .from("reviews")
+            .select("id, user_id, rating, review_text, review_photos(id, photo_url, created_at)")
+            .eq("id", reviewId)
+            .maybeSingle();
+
+        if (error || !review) {
+            console.error(error);
+            alert("Review tidak ditemukan ♡");
+            goToRestaurant(restaurantId);
+            return;
+        }
+
+        if (review.user_id !== identity.user.id) {
+            alert("Kamu hanya bisa mengedit review milikmu sendiri ♡");
+            goToRestaurant(restaurantId);
+            return;
+        }
+
+        editingReview = review;
+
+        existingPhotos = (review.review_photos || [])
+            .slice()
+            .sort(function(a, b) {
+                return new Date(a.created_at) - new Date(b.created_at);
+            });
+
+        document.title = "Edit Review — Satu Meja";
+        document.getElementById("review-page-title").textContent =
+            "Edit Review ♡";
+
+        reviewTextInput.value = review.review_text || "";
+        setRating(Number(review.rating) || 0);
+        submitButton.textContent = "Simpan Perubahan ♡";
+
+        renderExistingPhotos();
+    }
+
+    updatePhotoHint();
+
+
+    // ---------- SIMPAN ----------
+
+    form.addEventListener("submit", async function(event) {
+        event.preventDefault();
+
+        if (selectedRating < 1 || selectedRating > 5) {
+            alert("Jangan lupa kasih rating dulu ♡");
+            return;
+        }
+
+        const text = reviewTextInput.value.trim();
+
+        if (!text) {
+            alert("Tulis review kamu dulu ya ♡");
+            return;
+        }
+
+        setButtonLoading(submitButton, true, "Menyimpan...");
+
+        try {
+            // 1. Simpan review
+            let savedReviewId;
+
+            if (editingReview) {
+                const { error } = await supabaseClient
+                    .from("reviews")
+                    .update({
+                        rating: selectedRating,
+                        review_text: text
+                    })
+                    .eq("id", editingReview.id);
+
+                if (error) throw error;
+
+                savedReviewId = editingReview.id;
+
+            } else {
+                const { data, error } = await supabaseClient
+                    .from("reviews")
+                    .insert({
+                        restaurant_id: restaurantId,
+                        user_id: identity.user.id,
+                        user_name: identity.name,
+                        rating: selectedRating,
+                        review_text: text
+                    })
+                    .select("id")
+                    .single();
+
+                if (error) throw error;
+
+                savedReviewId = data.id;
+            }
+
+            // 2. Hapus foto lama yang ditandai
+            const removed = existingPhotos.filter(function(photo) {
+                return photosToDelete.has(photo.id);
+            });
+
+            await deleteReviewPhotos(removed);
+
+            // 3. Upload foto baru
+            const files = getNewPhotoFiles();
+            let failedUploads = 0;
+
+            for (const file of files) {
+                try {
+                    const path = await uploadImage(
+                        REVIEW_PHOTO_BUCKET,
+                        identity.user.id,
+                        file
+                    );
+
+                    const { error: photoError } = await supabaseClient
+                        .from("review_photos")
+                        .insert({
+                            review_id: savedReviewId,
+                            photo_url: path
+                        });
+
+                    if (photoError) throw photoError;
+
+                } catch (error) {
+                    console.error("Foto gagal disimpan:", error);
+                    failedUploads++;
+                }
+            }
+
+            if (failedUploads > 0) {
+                alert(`Review tersimpan, tapi ${failedUploads} foto gagal diunggah ♡`);
+            } else {
+                alert("Review berhasil disimpan ♡");
+            }
+
+            goToRestaurant(restaurantId);
+
+        } catch (error) {
+            console.error("Review gagal disimpan:", error);
+            alert("Review gagal disimpan ♡");
+            setButtonLoading(submitButton, false);
+        }
+    });
+}
+
+
+// =====================================================
+// 15. MENJALANKAN HALAMAN YANG SEDANG DIBUKA
+// =====================================================
+
+document.addEventListener("DOMContentLoaded", function() {
+    if (!hasSupabaseClient()) {
+        console.error("Supabase belum terhubung. Cek supabase.js.");
+    }
+
+    if (document.getElementById("login-form")) {
+        initLoginPage();
+    }
+
+    if (document.getElementById("reset-password-form")) {
+        initResetPasswordPage();
+    }
+
+    if (document.getElementById("restaurant-list")) {
+        initDashboardPage();
+    }
+
+    if (document.getElementById("restaurant-detail")) {
+        initRestaurantDetailPage();
+    }
+
+    if (document.getElementById("restaurant-form")) {
+        initRestaurantFormPage();
+    }
+
+    if (document.getElementById("review-form")) {
+        initReviewPage();
+    }
+});
