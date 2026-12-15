@@ -2066,3 +2066,157 @@ body {
     cursor: default;
     transform: none;
 }
+
+/* =====================================================
+   MENU & HARGA DI REVIEW
+===================================================== */
+
+/* --- Form (review.html) --- */
+
+.menu-items {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.menu-item-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.menu-item-row input {
+    padding: 13px 14px;
+    border: 1px solid #e6d9d0;
+    border-radius: 12px;
+    background: #fffdf9;
+    color: #3f332c;
+    font-family: inherit;
+    font-size: 15px;
+    outline: none;
+    min-width: 0;
+}
+
+.menu-item-row input:focus {
+    border-color: #a86752;
+}
+
+.menu-item-name {
+    flex: 1;
+}
+
+.menu-item-price-wrap {
+    position: relative;
+    width: 150px;
+    flex-shrink: 0;
+}
+
+.menu-item-price-wrap span {
+    position: absolute;
+    left: 13px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #9b8c83;
+    font-size: 14px;
+    pointer-events: none;
+}
+
+.menu-item-price-wrap input {
+    width: 100%;
+    padding-left: 38px;
+}
+
+.menu-item-remove {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border: 1px solid #e4c7c0;
+    border-radius: 50%;
+    background: #fff7f5;
+    color: #a86752;
+    font-family: Arial, sans-serif;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.add-menu-item-button {
+    margin-top: 10px;
+    padding: 10px 14px;
+    border: 1px dashed #d8c6bc;
+    border-radius: 12px;
+    background: transparent;
+    color: #a86752;
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.add-menu-item-button:hover {
+    background: #fffdf9;
+}
+
+/* --- Tampilan di kartu review (restaurant.html) --- */
+
+.review-menu {
+    margin-top: 16px;
+    padding: 14px 16px;
+    background: #faf5f1;
+    border-radius: 14px;
+}
+
+.review-menu-title {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #a86752;
+    margin-bottom: 8px;
+}
+
+.review-menu-item,
+.review-menu-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 14px;
+    color: #6f5e55;
+    line-height: 1.8;
+}
+
+.review-menu-item span:last-child,
+.review-menu-total span:last-child {
+    white-space: nowrap;
+}
+
+.review-menu-total {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed #e1d3ca;
+    color: #3f332c;
+}
+
+@media (max-width: 480px) {
+    .menu-item-price-wrap {
+        width: 115px;
+    }
+}
+
+/* =====================================================
+   TANGGAL KUNJUNGAN DI REVIEW
+===================================================== */
+
+#visit-date {
+    width: 100%;
+    max-width: 260px;
+    padding: 13px 14px;
+    border: 1px solid #e6d9d0;
+    border-radius: 12px;
+    background: #fffdf9;
+    color: #3f332c;
+    font-family: inherit;
+    font-size: 15px;
+    outline: none;
+}
+
+#visit-date:focus {
+    border-color: #a86752;
+}

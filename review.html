@@ -66,6 +66,25 @@
 
 
             <!-- =========================
+                 TANGGAL KUNJUNGAN
+            ========================== -->
+
+            <div class="form-group">
+
+                <label for="visit-date">
+                    Kapan kita ke sini?
+                </label>
+
+                <input
+                    type="date"
+                    id="visit-date"
+                    required
+                >
+
+            </div>
+
+
+            <!-- =========================
                  RATING
             ========================== -->
 
@@ -126,6 +145,35 @@
                     placeholder="Makanannya enak? Tempatnya nyaman? Ceritain di sini..."
                     required
                 ></textarea>
+
+            </div>
+
+
+            <!-- =========================
+                 MENU & HARGA
+            ========================== -->
+
+            <div class="form-group">
+
+                <label>
+                    Menu yang dipesan
+                    <span>
+                        (opsional)
+                    </span>
+                </label>
+
+                <div
+                    id="menu-items"
+                    class="menu-items"
+                ></div>
+
+                <button
+                    type="button"
+                    id="add-menu-item-button"
+                    class="add-menu-item-button"
+                >
+                    + Tambah menu
+                </button>
 
             </div>
 

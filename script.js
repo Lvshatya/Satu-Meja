@@ -143,7 +143,13 @@ function calculateAverageRating(reviews) {
 function formatDate(value) {
     if (!value) return "";
 
-    const date = new Date(value);
+    // Tanggal tanpa jam ("2026-12-16") dibaca sebagai tanggal lokal,
+    // supaya tidak bergeser satu hari karena zona waktu.
+    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+
+    const date = dateOnly
+        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+        : new Date(value);
 
     if (Number.isNaN(date.getTime())) return "";
 
@@ -152,6 +158,54 @@ function formatDate(value) {
         month: "long",
         year: "numeric"
     });
+}
+
+
+// Tanggal hari ini dalam format "2026-12-16" (untuk input tanggal)
+function getTodayDateString() {
+    const now = new Date();
+
+    return now.getFullYear() + "-" +
+        String(now.getMonth() + 1).padStart(2, "0") + "-" +
+        String(now.getDate()).padStart(2, "0");
+}
+
+
+// Tanggal kunjungan sebuah review.
+// Review lama yang belum punya visited_at memakai tanggal dibuat.
+function getReviewDate(review) {
+    if (review.visited_at) {
+        return review.visited_at;
+    }
+
+    return String(review.created_at || "").substring(0, 10);
+}
+
+
+// Urutkan review dari kunjungan terbaru
+function sortReviewsByVisit(reviews) {
+    return reviews.slice().sort(function(a, b) {
+        const byVisit = getReviewDate(b).localeCompare(getReviewDate(a));
+
+        if (byVisit !== 0) return byVisit;
+
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+}
+
+
+// Format angka jadi Rupiah, contoh 25000 → "Rp 25.000"
+function formatRupiah(value) {
+    return "Rp " + Number(value || 0).toLocaleString("id-ID");
+}
+
+
+// Ambil angka dari teks harga, contoh "25.000" → 25000
+// Mengembalikan null kalau kosong.
+function parsePrice(text) {
+    const digits = String(text || "").replace(/\D/g, "");
+
+    return digits ? Number(digits) : null;
 }
 
 
@@ -613,7 +667,7 @@ async function loadAllReviews() {
 
     const { data, error } = await supabaseClient
         .from("reviews")
-        .select("id, restaurant_id, user_id, user_name, rating, review_text, created_at")
+        .select("*")
         .order("created_at", {
             ascending: false
         });
@@ -623,7 +677,7 @@ async function loadAllReviews() {
         return [];
     }
 
-    return data || [];
+    return sortReviewsByVisit(data || []);
 }
 
 
@@ -1035,7 +1089,7 @@ function renderFoodJourney() {
 
         item.innerHTML = `
             <p class="journey-date">
-                ${escapeHTML(formatDate(review.created_at))}
+                ${escapeHTML(formatDate(getReviewDate(review)))}
             </p>
 
             <div class="journey-card">
@@ -1368,13 +1422,33 @@ async function loadRestaurantReviews(restaurantId) {
 
     if (!container) return;
 
-    const { data: reviews, error } = await supabaseClient
+    const baseColumns =
+        "*, review_photos(id, photo_url, created_at)";
+
+    let { data: reviews, error } = await supabaseClient
         .from("reviews")
-        .select("id, user_id, user_name, rating, review_text, created_at, review_photos(id, photo_url, created_at)")
+        .select(baseColumns + ", review_items(id, menu_name, price, created_at)")
         .eq("restaurant_id", restaurantId)
         .order("created_at", {
             ascending: false
         });
+
+    // Cadangan: kalau tabel review_items belum dibuat di Supabase,
+    // tetap tampilkan review tanpa menu.
+    if (error) {
+        console.warn("Menu review belum bisa dimuat:", error);
+
+        const retry = await supabaseClient
+            .from("reviews")
+            .select(baseColumns)
+            .eq("restaurant_id", restaurantId)
+            .order("created_at", {
+                ascending: false
+            });
+
+        reviews = retry.data;
+        error = retry.error;
+    }
 
     if (error) {
         console.error("Gagal mengambil review:", error);
@@ -1387,6 +1461,8 @@ async function loadRestaurantReviews(restaurantId) {
     }
 
     updateDetailRating(reviews || []);
+
+    reviews = sortReviewsByVisit(reviews || []);
 
     container.innerHTML = "";
 
@@ -1414,6 +1490,46 @@ async function loadRestaurantReviews(restaurantId) {
 
         const isMine = myUserId && review.user_id === myUserId;
 
+        // Menu & harga
+        const menuItems = (review.review_items || [])
+            .slice()
+            .sort(function(a, b) {
+                return new Date(a.created_at) - new Date(b.created_at);
+            });
+
+        const pricedItems = menuItems.filter(function(item) {
+            return item.price !== null && item.price !== undefined;
+        });
+
+        const menuTotal = pricedItems.reduce(function(sum, item) {
+            return sum + Number(item.price);
+        }, 0);
+
+        const menuHTML = menuItems.length > 0 ? `
+            <div class="review-menu">
+                <p class="review-menu-title">🍽️ MENU</p>
+
+                ${menuItems.map(function(item) {
+                    const hasPrice =
+                        item.price !== null && item.price !== undefined;
+
+                    return `
+                        <div class="review-menu-item">
+                            <span>${escapeHTML(item.menu_name)}</span>
+                            <span>${hasPrice ? formatRupiah(item.price) : "—"}</span>
+                        </div>
+                    `;
+                }).join("")}
+
+                ${pricedItems.length > 1 ? `
+                    <div class="review-menu-total">
+                        <span>Total</span>
+                        <span>${formatRupiah(menuTotal)}</span>
+                    </div>
+                ` : ""}
+            </div>
+        ` : "";
+
         const card = document.createElement("div");
         card.className = "review-card";
 
@@ -1425,11 +1541,13 @@ async function loadRestaurantReviews(restaurantId) {
                 </div>
 
                 <span class="review-date">
-                    ${escapeHTML(formatDate(review.created_at))}
+                    ${escapeHTML(formatDate(getReviewDate(review)))}
                 </span>
             </div>
 
             <p class="review-text">${escapeHTML(review.review_text || "")}</p>
+
+            ${menuHTML}
 
             ${photoUrls.length > 0 ? `
                 <div class="review-photo-gallery">
@@ -2088,7 +2206,12 @@ async function initReviewPage() {
     }
 
     const form = document.getElementById("review-form");
+    const visitDateInput = document.getElementById("visit-date");
     const reviewTextInput = document.getElementById("review-text");
+
+    // Tanggal kunjungan: awalnya hari ini, tidak boleh di masa depan
+    visitDateInput.value = getTodayDateString();
+    visitDateInput.max = getTodayDateString();
     const ratingText = document.getElementById("rating-text");
     const stars = document.querySelectorAll(".star-rating button");
     const photoInput = document.getElementById("review-photo");
@@ -2142,6 +2265,95 @@ async function initReviewPage() {
         star.addEventListener("click", function() {
             setRating(Number(star.dataset.rating));
         });
+    });
+
+
+    // ---------- MENU & HARGA ----------
+
+    const menuContainer = document.getElementById("menu-items");
+    const addMenuButton = document.getElementById("add-menu-item-button");
+
+    function addMenuRow(menuName, price) {
+        const row = document.createElement("div");
+        row.className = "menu-item-row";
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "menu-item-name";
+        nameInput.placeholder = "Nama menu, misal: Mie Level 2";
+        nameInput.value = menuName || "";
+
+        const priceWrap = document.createElement("div");
+        priceWrap.className = "menu-item-price-wrap";
+
+        const currency = document.createElement("span");
+        currency.textContent = "Rp";
+
+        const priceInput = document.createElement("input");
+        priceInput.type = "text";
+        priceInput.inputMode = "numeric";
+        priceInput.className = "menu-item-price";
+        priceInput.placeholder = "25.000";
+        priceInput.value = price !== null && price !== undefined
+            ? Number(price).toLocaleString("id-ID")
+            : "";
+
+        // Otomatis beri titik ribuan saat mengetik
+        priceInput.addEventListener("input", function() {
+            const value = parsePrice(priceInput.value);
+            priceInput.value = value === null
+                ? ""
+                : value.toLocaleString("id-ID");
+        });
+
+        priceWrap.append(currency, priceInput);
+
+        const removeButton = document.createElement("button");
+        removeButton.type = "button";
+        removeButton.className = "menu-item-remove";
+        removeButton.textContent = "×";
+        removeButton.setAttribute("aria-label", "Hapus menu");
+
+        removeButton.addEventListener("click", function() {
+            row.remove();
+
+            // Selalu sisakan satu baris kosong
+            if (menuContainer.children.length === 0) {
+                addMenuRow();
+            }
+        });
+
+        row.append(nameInput, priceWrap, removeButton);
+        menuContainer.appendChild(row);
+
+        return nameInput;
+    }
+
+    // Ambil isi semua baris menu. Baris yang kosong dilewati.
+    // Mengembalikan null kalau ada harga tanpa nama menu.
+    function collectMenuItems() {
+        const items = [];
+        let invalid = false;
+
+        menuContainer.querySelectorAll(".menu-item-row").forEach(function(row) {
+            const menuName = row.querySelector(".menu-item-name").value.trim();
+            const price = parsePrice(row.querySelector(".menu-item-price").value);
+
+            if (!menuName && price === null) return;
+
+            if (!menuName) {
+                invalid = true;
+                return;
+            }
+
+            items.push({ menu_name: menuName, price: price });
+        });
+
+        return invalid ? null : items;
+    }
+
+    addMenuButton.addEventListener("click", function() {
+        addMenuRow().focus();
     });
 
 
@@ -2236,7 +2448,7 @@ async function initReviewPage() {
     if (reviewId) {
         const { data: review, error } = await supabaseClient
             .from("reviews")
-            .select("id, user_id, rating, review_text, review_photos(id, photo_url, created_at)")
+            .select("*, review_photos(id, photo_url, created_at), review_items(id, menu_name, price, created_at)")
             .eq("id", reviewId)
             .maybeSingle();
 
@@ -2266,10 +2478,25 @@ async function initReviewPage() {
             "Edit Review ♡";
 
         reviewTextInput.value = review.review_text || "";
+        visitDateInput.value = getReviewDate(review);
         setRating(Number(review.rating) || 0);
         submitButton.textContent = "Simpan Perubahan ♡";
 
         renderExistingPhotos();
+
+        (review.review_items || [])
+            .slice()
+            .sort(function(a, b) {
+                return new Date(a.created_at) - new Date(b.created_at);
+            })
+            .forEach(function(item) {
+                addMenuRow(item.menu_name, item.price);
+            });
+    }
+
+    // Kalau belum ada menu sama sekali, tampilkan satu baris kosong
+    if (menuContainer.children.length === 0) {
+        addMenuRow();
     }
 
     updatePhotoHint();
@@ -2280,6 +2507,20 @@ async function initReviewPage() {
     form.addEventListener("submit", async function(event) {
         event.preventDefault();
 
+        const visitDate = visitDateInput.value;
+
+        if (!visitDate) {
+            alert("Pilih tanggal kunjungannya dulu ya ♡");
+            visitDateInput.focus();
+            return;
+        }
+
+        if (visitDate > getTodayDateString()) {
+            alert("Tanggalnya belum terjadi nih ♡");
+            visitDateInput.focus();
+            return;
+        }
+
         if (selectedRating < 1 || selectedRating > 5) {
             alert("Jangan lupa kasih rating dulu ♡");
             return;
@@ -2289,6 +2530,13 @@ async function initReviewPage() {
 
         if (!text) {
             alert("Tulis review kamu dulu ya ♡");
+            return;
+        }
+
+        const menuItems = collectMenuItems();
+
+        if (menuItems === null) {
+            alert("Ada harga yang belum diisi nama menunya ♡");
             return;
         }
 
@@ -2303,7 +2551,8 @@ async function initReviewPage() {
                     .from("reviews")
                     .update({
                         rating: selectedRating,
-                        review_text: text
+                        review_text: text,
+                        visited_at: visitDate
                     })
                     .eq("id", editingReview.id);
 
@@ -2319,7 +2568,8 @@ async function initReviewPage() {
                         user_id: identity.user.id,
                         user_name: identity.name,
                         rating: selectedRating,
-                        review_text: text
+                        review_text: text,
+                        visited_at: visitDate
                     })
                     .select("id")
                     .single();
@@ -2329,14 +2579,39 @@ async function initReviewPage() {
                 savedReviewId = data.id;
             }
 
-            // 2. Hapus foto lama yang ditandai
+            // 2. Simpan menu & harga
+            //    (saat edit: menu lama dihapus dulu, lalu diganti yang baru)
+            if (editingReview) {
+                const { error: deleteMenuError } = await supabaseClient
+                    .from("review_items")
+                    .delete()
+                    .eq("review_id", savedReviewId);
+
+                if (deleteMenuError) throw deleteMenuError;
+            }
+
+            if (menuItems.length > 0) {
+                const { error: menuError } = await supabaseClient
+                    .from("review_items")
+                    .insert(menuItems.map(function(item) {
+                        return {
+                            review_id: savedReviewId,
+                            menu_name: item.menu_name,
+                            price: item.price
+                        };
+                    }));
+
+                if (menuError) throw menuError;
+            }
+
+            // 3. Hapus foto lama yang ditandai
             const removed = existingPhotos.filter(function(photo) {
                 return photosToDelete.has(photo.id);
             });
 
             await deleteReviewPhotos(removed);
 
-            // 3. Upload foto baru
+            // 4. Upload foto baru
             const files = getNewPhotoFiles();
             let failedUploads = 0;
 
