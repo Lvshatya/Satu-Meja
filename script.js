@@ -471,7 +471,8 @@ async function selectUser(user) {
 
     localStorage.setItem("selectedUser", user);
 
-    // Kalau orang yang sama masih login, langsung ke dashboard
+    // Kalau orang yang sama masih login (belum tekan Keluar),
+    // langsung ke dashboard tanpa password.
     const identity = await getCurrentIdentity();
 
     if (identity.isLoggedIn && identity.name === user) {
