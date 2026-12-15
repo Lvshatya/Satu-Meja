@@ -681,6 +681,46 @@ async function loadAllReviews() {
 }
 
 
+// Ambil semua check-in kunjungan
+async function loadAllVisits() {
+    if (!hasSupabaseClient()) {
+        return [];
+    }
+
+    const { data, error } = await supabaseClient
+        .from("visits")
+        .select("id, restaurant_id, visited_at");
+
+    if (error) {
+        console.warn("Check-in belum bisa dimuat:", error);
+        return [];
+    }
+
+    return data || [];
+}
+
+
+// Catat check-in. Kalau tanggal itu sudah ada, tidak dibuat dobel.
+async function addVisit(restaurantId, visitDate) {
+    const { error } = await supabaseClient
+        .from("visits")
+        .upsert(
+            {
+                restaurant_id: restaurantId,
+                visited_at: visitDate
+            },
+            {
+                onConflict: "restaurant_id,visited_at",
+                ignoreDuplicates: true
+            }
+        );
+
+    if (error) {
+        throw error;
+    }
+}
+
+
 async function getRestaurantRating(restaurantId) {
     if (!hasSupabaseClient()) {
         return 0;
@@ -857,6 +897,7 @@ async function deleteReviewPhotos(photos) {
 
 let dashboardRestaurants = [];
 let dashboardReviews = [];
+let dashboardVisits = [];
 let currentJourneyFilter = "all";
 
 
@@ -886,11 +927,13 @@ async function initDashboardPage() {
     // Ambil data restoran & review bersamaan
     const results = await Promise.all([
         loadRestaurants(),
-        loadAllReviews()
+        loadAllReviews(),
+        loadAllVisits()
     ]);
 
     dashboardRestaurants = results[0];
     dashboardReviews = results[1];
+    dashboardVisits = results[2];
 
     displayRestaurants(dashboardRestaurants);
     renderFoodJourney();
@@ -957,6 +1000,13 @@ function getReviewsForRestaurant(restaurantId) {
 }
 
 
+function getVisitCount(restaurantId) {
+    return dashboardVisits.filter(function(visit) {
+        return visit.restaurant_id === restaurantId;
+    }).length;
+}
+
+
 function displayRestaurants(restaurants, keyword) {
     const restaurantList = document.getElementById("restaurant-list");
     const restaurantCount = document.getElementById("restaurant-count");
@@ -990,6 +1040,12 @@ function displayRestaurants(restaurants, keyword) {
             getReviewsForRestaurant(restaurant.id)
         );
 
+        const visitCount = getVisitCount(restaurant.id);
+
+        const ratingText =
+            (rating > 0 ? "★ " + rating.toFixed(1) : "☆ Belum ada rating") +
+            (visitCount > 0 ? " · " + visitCount + "x ke sini" : "");
+
         const card = document.createElement("div");
         card.className = "restaurant-card";
 
@@ -1009,7 +1065,7 @@ function displayRestaurants(restaurants, keyword) {
                 <p class="restaurant-location">${escapeHTML(location)}</p>
 
                 <p class="restaurant-rating">
-                    ${rating > 0 ? "★ " + rating.toFixed(1) : "☆ Belum ada rating"}
+                    ${escapeHTML(ratingText)}
                 </p>
             </div>
         `;
@@ -1218,12 +1274,17 @@ function renderFavoritePlaces() {
 // ---------- LITTLE THINGS ABOUT US ----------
 
 function renderLittleThings() {
-    // Most Visited = restoran dengan review terbanyak
+    // Most Visited = restoran dengan check-in terbanyak.
+    // (Kalau belum ada check-in sama sekali, pakai jumlah review.)
     let mostVisited = null;
     let mostVisitedCount = 0;
 
+    const useVisits = dashboardVisits.length > 0;
+
     dashboardRestaurants.forEach(function(restaurant) {
-        const total = getReviewsForRestaurant(restaurant.id).length;
+        const total = useVisits
+            ? getVisitCount(restaurant.id)
+            : getReviewsForRestaurant(restaurant.id).length;
 
         if (total > mostVisitedCount) {
             mostVisited = restaurant;
@@ -1293,6 +1354,21 @@ async function initRestaurantDetailPage() {
         addReviewButton.addEventListener("click", function() {
             window.location.href =
                 "review.html?restaurant=" + encodeURIComponent(restaurantId);
+        });
+    }
+
+    // Form check-in untuk Ella & Arka
+    const checkinForm = document.getElementById("checkin-form");
+    const checkinDate = document.getElementById("checkin-date");
+    const checkinButton = document.getElementById("checkin-button");
+
+    if (checkinForm && currentIdentity.canWriteReviews) {
+        checkinForm.style.display = "flex";
+        checkinDate.value = getTodayDateString();
+        checkinDate.max = getTodayDateString();
+
+        checkinButton.addEventListener("click", function() {
+            checkInVisit(restaurantId, checkinDate.value, checkinButton);
         });
     }
 
@@ -1400,7 +1476,149 @@ async function loadRestaurantDetail(restaurantId) {
         detailImage.alt = restaurant.name;
     }
 
-    await loadRestaurantReviews(restaurant.id);
+    await Promise.all([
+        loadRestaurantVisits(restaurant.id),
+        loadRestaurantReviews(restaurant.id)
+    ]);
+}
+
+
+// ---------- OUR VISITS / CHECK-IN ----------
+
+async function loadRestaurantVisits(restaurantId) {
+    const list = document.getElementById("visit-list");
+    const count = document.getElementById("visit-count");
+    const summary = document.getElementById("visit-summary");
+
+    if (!list) return;
+
+    const { data, error } = await supabaseClient
+        .from("visits")
+        .select("id, visited_at")
+        .eq("restaurant_id", restaurantId)
+        .order("visited_at", {
+            ascending: false
+        });
+
+    if (error) {
+        console.warn("Check-in belum bisa dimuat:", error);
+        list.innerHTML = "";
+        summary.textContent = "Data kunjungan belum tersedia.";
+        return;
+    }
+
+    // Urutkan dari kunjungan terbaru
+    const visits = (data || []).slice().sort(function(a, b) {
+        return String(b.visited_at).localeCompare(String(a.visited_at));
+    });
+
+    count.textContent = visits.length + " kali";
+    list.innerHTML = "";
+
+    if (visits.length === 0) {
+        summary.textContent = "";
+        list.innerHTML = `
+            <p class="visit-empty">
+                Belum ada check-in di sini ♡
+            </p>
+        `;
+        return;
+    }
+
+    const latest = visits[0].visited_at;
+    const first = visits[visits.length - 1].visited_at;
+
+    summary.textContent = visits.length === 1
+        ? `Kita ke sini pada ${formatDate(first)} ♡`
+        : `Sudah ${visits.length} kali ke sini ♡ Pertama ${formatDate(first)}, terakhir ${formatDate(latest)}.`;
+
+    const canEdit = currentIdentity && currentIdentity.canWriteReviews;
+
+    visits.forEach(function(visit) {
+        const chip = document.createElement("span");
+        chip.className = "visit-chip";
+
+        const label = document.createElement("span");
+        label.textContent = "📍 " + formatDate(visit.visited_at);
+        chip.appendChild(label);
+
+        if (canEdit) {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "visit-chip-remove";
+            remove.textContent = "×";
+            remove.setAttribute("aria-label", "Hapus check-in");
+
+            remove.addEventListener("click", function() {
+                deleteVisit(visit, restaurantId);
+            });
+
+            chip.appendChild(remove);
+        }
+
+        list.appendChild(chip);
+    });
+}
+
+
+async function checkInVisit(restaurantId, visitDate, button) {
+    if (!visitDate) {
+        alert("Pilih tanggalnya dulu ya ♡");
+        return;
+    }
+
+    if (visitDate > getTodayDateString()) {
+        alert("Tanggalnya belum terjadi nih ♡");
+        return;
+    }
+
+    setButtonLoading(button, true, "Menyimpan...");
+
+    const { error } = await supabaseClient
+        .from("visits")
+        .insert({
+            restaurant_id: restaurantId,
+            visited_at: visitDate
+        });
+
+    setButtonLoading(button, false);
+
+    if (error) {
+        console.error("Check-in gagal:", error);
+
+        // 23505 = tanggal ini sudah pernah check-in
+        if (error.code === "23505") {
+            alert("Kita sudah check-in di tanggal itu ♡");
+        } else {
+            alert("Check-in gagal disimpan ♡");
+        }
+
+        return;
+    }
+
+    await loadRestaurantVisits(restaurantId);
+}
+
+
+async function deleteVisit(visit, restaurantId) {
+    const yes = confirm(
+        `Hapus check-in tanggal ${formatDate(visit.visited_at)}?`
+    );
+
+    if (!yes) return;
+
+    const { error } = await supabaseClient
+        .from("visits")
+        .delete()
+        .eq("id", visit.id);
+
+    if (error) {
+        console.error("Gagal menghapus check-in:", error);
+        alert("Check-in gagal dihapus ♡");
+        return;
+    }
+
+    await loadRestaurantVisits(restaurantId);
 }
 
 
@@ -2542,9 +2760,11 @@ async function initReviewPage() {
 
         setButtonLoading(submitButton, true, "Menyimpan...");
 
+        // Dipakai untuk membatalkan review baru kalau langkah berikutnya gagal
+        let savedReviewId = null;
+
         try {
             // 1. Simpan review
-            let savedReviewId;
 
             if (editingReview) {
                 const { error } = await supabaseClient
@@ -2577,6 +2797,14 @@ async function initReviewPage() {
                 if (error) throw error;
 
                 savedReviewId = data.id;
+            }
+
+            // 1b. Tanggal review otomatis dicatat sebagai check-in.
+            //     Kalau gagal, review tetap tersimpan.
+            try {
+                await addVisit(restaurantId, visitDate);
+            } catch (visitError) {
+                console.warn("Check-in otomatis gagal:", visitError);
             }
 
             // 2. Simpan menu & harga
@@ -2648,6 +2876,20 @@ async function initReviewPage() {
 
         } catch (error) {
             console.error("Review gagal disimpan:", error);
+
+            // Review BARU yang terlanjur tersimpan dibatalkan,
+            // supaya tidak dobel saat kamu mencoba simpan lagi.
+            if (!editingReview && savedReviewId) {
+                const { error: rollbackError } = await supabaseClient
+                    .from("reviews")
+                    .delete()
+                    .eq("id", savedReviewId);
+
+                if (rollbackError) {
+                    console.error("Gagal membatalkan review:", rollbackError);
+                }
+            }
+
             alert("Review gagal disimpan ♡");
             setButtonLoading(submitButton, false);
         }
