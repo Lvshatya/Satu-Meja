@@ -276,6 +276,20 @@ function setButtonLoading(button, isLoading, loadingText) {
 }
 
 
+// Kalau halaman dibuka dari link "Reset password" di email,
+// langsung bawa ke halaman reset password (dari halaman mana pun).
+if (hasSupabaseClient()) {
+    supabaseClient.auth.onAuthStateChange(function(event) {
+        if (
+            event === "PASSWORD_RECOVERY" &&
+            !document.getElementById("reset-password-form")
+        ) {
+            window.location.replace("reset-password.html");
+        }
+    });
+}
+
+
 // =====================================================
 // 3. IDENTITAS & HAK AKSES
 // -----------------------------------------------------
@@ -578,9 +592,19 @@ function initLoginPage() {
 // 7. RESET PASSWORD
 // =====================================================
 
-function initResetPasswordPage() {
+async function initResetPasswordPage() {
     const form = document.getElementById("reset-password-form");
     const message = document.getElementById("reset-message");
+    const tagline = document.querySelector(".tagline");
+
+    // Tampilkan akun mana yang sedang direset
+    const identity = await getCurrentIdentity();
+
+    if (tagline) {
+        tagline.textContent = identity.isLoggedIn
+            ? `buat password baru untuk akun ${identity.name}`
+            : "buka halaman ini dari link reset password di email";
+    }
 
     form.addEventListener("submit", async function(event) {
         event.preventDefault();
